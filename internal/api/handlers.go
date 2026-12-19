@@ -1,0 +1,116 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/sharkmi/ai-for-developers-project-386/internal/domain"
+	"github.com/sharkmi/ai-for-developers-project-386/internal/storage"
+)
+
+// Server — HTTP-обработчики API бронирования.
+type Server struct {
+	storage *storage.Storage
+	now     func() time.Time
+}
+
+// NewServer создаёт сервер с хранилищем броней.
+func NewServer(s *storage.Storage) *Server {
+	return &Server{storage: s, now: time.Now}
+}
+
+// RegisterRoutes регистрирует маршруты API в mux.
+func (s *Server) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/slots", s.HandleSlots)
+	mux.HandleFunc("POST /api/bookings", s.HandleCreateBooking)
+	mux.HandleFunc("GET /api/bookings/upcoming", s.HandleUpcoming)
+}
+
+// HandleSlots отдаёт сетку слотов на день с актуальными статусами.
+// GET /api/slots?date=2026-03-28
+func (s *Server) HandleSlots(w http.ResponseWriter, r *http.Request) {
+	date := r.URL.Query().Get("date")
+	if err := domain.ValidateDate(date); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	taken, err := s.storage.TakenTimes(date)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
+		return
+	}
+
+	slots, err := domain.GenerateSlots(date)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	domain.MarkTaken(slots, taken)
+
+	writeJSON(w, http.StatusOK, map[string]any{"slots": slots})
+}
+
+type bookingError struct {
+	Error string `json:"error"`
+}
+
+// HandleCreateBooking создаёт бронь на слот.
+// POST /api/bookings {"date":"2026-03-28","time":"09:00","name":"...","email":"..."}
+// Имя и email необязательны: без них создаётся демо-пользователь.
+func (s *Server) HandleCreateBooking(w http.ResponseWriter, r *http.Request) {
+	var req domain.BookingRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "некорректный JSON в теле запроса")
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	now := s.now()
+	if domain.IsPast(req.Date, req.Time, now) {
+		writeError(w, http.StatusBadRequest, domain.ErrPastSlot.Error())
+		return
+	}
+
+	req = req.Normalize(now)
+	booking, err := s.storage.Create(req, now)
+	if err != nil {
+		if errors.Is(err, domain.ErrSlotTaken) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{"booking": booking})
+}
+
+// HandleUpcoming отдаёт список предстоящих событий.
+// GET /api/bookings/upcoming
+func (s *Server) HandleUpcoming(w http.ResponseWriter, r *http.Request) {
+	bookings, err := s.storage.ListUpcoming()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
+		return
+	}
+	if bookings == nil {
+		bookings = []domain.Booking{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"bookings": bookings})
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, bookingError{Error: message})
+}

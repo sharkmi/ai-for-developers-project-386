@@ -1,0 +1,132 @@
+package storage
+
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/sharkmi/ai-for-developers-project-386/internal/domain"
+)
+
+// Storage — хранилище броней на SQLite.
+type Storage struct {
+	db *sql.DB
+}
+
+const schema = `
+CREATE TABLE IF NOT EXISTS bookings (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_name  TEXT NOT NULL,
+	user_email TEXT NOT NULL,
+	slot_date  TEXT NOT NULL,
+	slot_time  TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	UNIQUE (slot_date, slot_time)
+);
+`
+
+// Open открывает базу SQLite по пути path и создаёт таблицу броней.
+// Путь ":memory:" использует базу в памяти.
+func Open(path string) (*Storage, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("не удалось открыть базу: %w", err)
+	}
+	db.SetMaxOpenConns(1) // SQLite не любит параллельные записи
+	if _, err := db.Exec(schema); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("не удалось создать схему: %w", err)
+	}
+	return &Storage{db: db}, nil
+}
+
+// Close закрывает соединение с базой.
+func (s *Storage) Close() error {
+	return s.db.Close()
+}
+
+// TakenTimes возвращает множество времён занятых слотов в день date.
+func (s *Storage) TakenTimes(date string) (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT slot_time FROM bookings WHERE slot_date = ?`, date)
+	if err != nil {
+		return nil, fmt.Errorf("не удалось получить занятые слоты: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	taken := map[string]bool{}
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, fmt.Errorf("не удалось прочитать слот: %w", err)
+		}
+		taken[t] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ошибка выборки слотов: %w", err)
+	}
+	return taken, nil
+}
+
+// Create сохраняет бронь. Занятый слот отклоняется уникальным индексом,
+// поэтому гонка при одновременных запросах невозможна.
+func (s *Storage) Create(req domain.BookingRequest, now time.Time) (domain.Booking, error) {
+	createdAt := now.UTC().Format(time.RFC3339)
+	res, err := s.db.Exec(
+		`INSERT INTO bookings (user_name, user_email, slot_date, slot_time, created_at)
+		 VALUES (?, ?, ?, ?, ?)`,
+		req.Name, req.Email, req.Date, req.Time, createdAt,
+	)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return domain.Booking{}, domain.ErrSlotTaken
+		}
+		return domain.Booking{}, fmt.Errorf("не удалось сохранить бронь: %w", err)
+	}
+
+	id, err := res.LastInsertId()
+	if err != nil {
+		return domain.Booking{}, fmt.Errorf("не удалось определить id брони: %w", err)
+	}
+	return domain.Booking{
+		ID:        id,
+		UserName:  req.Name,
+		UserEmail: req.Email,
+		Date:      req.Date,
+		Time:      req.Time,
+		CreatedAt: createdAt,
+	}, nil
+}
+
+// ListUpcoming возвращает все брони, отсортированные по дню и времени начала.
+func (s *Storage) ListUpcoming() ([]domain.Booking, error) {
+	rows, err := s.db.Query(
+		`SELECT id, user_name, user_email, slot_date, slot_time, created_at
+		 FROM bookings
+		 ORDER BY slot_date, slot_time`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("не удалось получить список броней: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var bookings []domain.Booking
+	for rows.Next() {
+		var b domain.Booking
+		if err := rows.Scan(&b.ID, &b.UserName, &b.UserEmail, &b.Date, &b.Time, &b.CreatedAt); err != nil {
+			return nil, fmt.Errorf("не удалось прочитать бронь: %w", err)
+		}
+		bookings = append(bookings, b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ошибка выборки броней: %w", err)
+	}
+	return bookings, nil
+}
+
+// isUniqueViolation проверяет ошибку SQLite на нарушение UNIQUE-индекса.
+func isUniqueViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}

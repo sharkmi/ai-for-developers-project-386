@@ -1,0 +1,182 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/sharkmi/ai-for-developers-project-386/internal/domain"
+	"github.com/sharkmi/ai-for-developers-project-386/internal/storage"
+)
+
+const testNow = "2026-03-27 12:00:00"
+
+func newTestServer(t *testing.T) (*Server, *http.ServeMux) {
+	t.Helper()
+	s, err := storage.Open(":memory:")
+	if err != nil {
+		t.Fatalf("не удалось открыть тестовую базу: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	server := NewServer(s)
+	// Время тестов задаётся в локальной зоне, как и слоты.
+	now, err := time.ParseInLocation("2006-01-02 15:04:05", testNow, time.Local)
+	if err != nil {
+		t.Fatalf("неверное тестовое время: %v", err)
+	}
+	server.now = func() time.Time { return now }
+
+	mux := http.NewServeMux()
+	server.RegisterRoutes(mux)
+	return server, mux
+}
+
+func decode(t *testing.T, resp *httptest.ResponseRecorder, target any) {
+	t.Helper()
+	if err := json.NewDecoder(resp.Body).Decode(target); err != nil {
+		t.Fatalf("не удалось разобрать ответ: %v", err)
+	}
+}
+
+func TestHandleSlots(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/slots?date=2026-03-28", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ожидался 200, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		Slots []domain.Slot `json:"slots"`
+	}
+	decode(t, rec, &payload)
+	if len(payload.Slots) != 18 {
+		t.Fatalf("ожидалось 18 слотов, получено %d", len(payload.Slots))
+	}
+	if payload.Slots[0].Status != domain.SlotAvailable {
+		t.Errorf("первый слот должен быть свободен: %+v", payload.Slots[0])
+	}
+}
+
+func TestHandleSlotsBadDate(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/slots?date=abc", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("ожидался 400, получен %d", rec.Code)
+	}
+}
+
+func TestHandleCreateBooking(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	body := `{"date":"2026-03-28","time":"09:00"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		Booking domain.Booking `json:"booking"`
+	}
+	decode(t, rec, &payload)
+	if payload.Booking.UserName == "" {
+		t.Error("ожидалось имя демо-пользователя")
+	}
+	if payload.Booking.Time != "09:00" {
+		t.Errorf("неверное время брони: %s", payload.Booking.Time)
+	}
+}
+
+func TestHandleCreateBookingConflict(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	body := `{"date":"2026-03-28","time":"09:00"}`
+	for i, wantStatus := range []int{http.StatusCreated, http.StatusConflict} {
+		req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != wantStatus {
+			t.Fatalf("бронь #%d: ожидался %d, получен %d: %s", i+1, wantStatus, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestHandleCreateBookingPastSlot(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	// Тестовое «сейчас» — 27.03.2026 12:00, слот 09:00 того же дня уже прошёл.
+	body := `{"date":"2026-03-27","time":"09:00"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandleCreateBookingInvalidJSON(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString("{"))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("ожидался 400, получен %d", rec.Code)
+	}
+}
+
+func TestHandleUpcoming(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	for _, tt := range []string{"09:00", "10:00"} {
+		body := `{"date":"2026-03-28","time":"` + tt + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("ожидался 201, получен %d", rec.Code)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/bookings/upcoming", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ожидался 200, получен %d", rec.Code)
+	}
+
+	var payload struct {
+		Bookings []domain.Booking `json:"bookings"`
+	}
+	decode(t, rec, &payload)
+	if len(payload.Bookings) != 2 {
+		t.Fatalf("ожидалось 2 брони, получено %d", len(payload.Bookings))
+	}
+	if payload.Bookings[0].Time != "09:00" {
+		t.Errorf("брони отсортированы неверно: %v", payload.Bookings)
+	}
+}
