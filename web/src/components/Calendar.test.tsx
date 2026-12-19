@@ -77,7 +77,8 @@ describe('Calendar', () => {
     const now = new Date()
 
     fireEvent.click(screen.getByRole('button', { name: 'Следующий месяц' }))
-    expect(screen.getByText(titleOf(new Date(now.getFullYear(), now.getMonth() + 1, 1)))).toBeDefined()
+    const next = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+    expect(screen.getByText(titleOf(next))).toBeDefined()
 
     fireEvent.click(screen.getByRole('button', { name: 'Предыдущий месяц' }))
     expect(screen.getByText(titleOf(now))).toBeDefined()

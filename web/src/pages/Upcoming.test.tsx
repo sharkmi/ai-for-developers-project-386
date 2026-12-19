@@ -8,8 +8,9 @@ const booking = {
   userEmail: 'ivan@example.com',
   date: '2026-03-28',
   time: '09:00',
-  // Полдень UTC: день в локалях не зависит от часового пояса тестов.
-  createdAt: '2026-03-27T12:00:00Z',
+  // ISO-строка без Z парсится как локальное время:
+  // дата и время в ассерте не зависят от часового пояса тестов.
+  createdAt: '2026-03-27T12:00:00',
 }
 
 function mockFetch(body: unknown, status = 200) {
@@ -30,7 +31,7 @@ describe('Upcoming', () => {
     expect(await screen.findByText('Иван')).toBeDefined()
     expect(screen.getByText('ivan@example.com')).toBeDefined()
     expect(screen.getByText('Слот: 2026-03-28-09:00')).toBeDefined()
-    expect(screen.getByText(/Создано: 27 марта 2026/)).toBeDefined()
+    expect(screen.getByText(/Создано: 27 марта 2026, 12:00/)).toBeDefined()
   })
 
   it('сообщает, если записей ещё нет', async () => {

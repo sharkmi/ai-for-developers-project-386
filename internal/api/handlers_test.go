@@ -43,6 +43,19 @@ func decode(t *testing.T, resp *httptest.ResponseRecorder, target any) {
 	}
 }
 
+// assertInternalError проверяет, что ответ — 500 с стандартным сообщением.
+func assertInternalError(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("ожидался 500, получен %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload bookingError
+	decode(t, rec, &payload)
+	if payload.Error != "внутренняя ошибка сервера" {
+		t.Errorf("ожидалось сообщение об внутренней ошибке, получено: %q", payload.Error)
+	}
+}
+
 func TestHandleSlots(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
@@ -243,4 +256,50 @@ func TestHandleUpcomingEmpty(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"bookings":[]`) {
 		t.Errorf("ожидался пустой массив, получен: %s", rec.Body.String())
 	}
+}
+
+// Ветки 500 достижимы: закрываем хранилище и дёргаем обработчики.
+
+func TestHandleSlotsStorageError(t *testing.T) {
+	t.Parallel()
+	server, mux := newTestServer(t)
+	if err := server.storage.Close(); err != nil {
+		t.Fatalf("ошибка закрытия хранилища: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/slots?date=2026-03-28", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	assertInternalError(t, rec)
+}
+
+func TestHandleCreateBookingStorageError(t *testing.T) {
+	t.Parallel()
+	server, mux := newTestServer(t)
+	if err := server.storage.Close(); err != nil {
+		t.Fatalf("ошибка закрытия хранилища: %v", err)
+	}
+
+	// Тело валидно и слот будущий — запрос дойдёт до хранилища и упадёт.
+	body := `{"date":"2026-03-28","time":"09:00"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	assertInternalError(t, rec)
+}
+
+func TestHandleUpcomingStorageError(t *testing.T) {
+	t.Parallel()
+	server, mux := newTestServer(t)
+	if err := server.storage.Close(); err != nil {
+		t.Fatalf("ошибка закрытия хранилища: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/bookings/upcoming", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	assertInternalError(t, rec)
 }

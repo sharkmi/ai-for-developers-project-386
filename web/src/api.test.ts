@@ -11,7 +11,7 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 describe('api', () => {
-  it('fetchSlots запрашивает сетку слотов с закодированной датой', async () => {
+  it('fetchSlots запрашивает сетку слотов с датой', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ slots: [] }))
     vi.stubGlobal('fetch', fetchMock)
 
