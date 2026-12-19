@@ -83,3 +83,17 @@
 - `.github/workflows/hexlet-check.yml` запускается на каждый push в любую ветку:
   не удаляйте и не правьте его, не переименовывайте репозиторий.
 - `.agents/skills/` — скиллы, закреплённые `skills-lock.json`; вручную не редактируются.
+
+## Agent skills
+
+### Issue tracker
+
+Issues ведутся в GitHub Issues репозитория `sharkmi/ai-for-developers-project-386` через `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Дефолтные пять канонических ролей, строка лейбла равна имени роли. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` в корне + `docs/adr/`. See `docs/agents/domain.md`.
