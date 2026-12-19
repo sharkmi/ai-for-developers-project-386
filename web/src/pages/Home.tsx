@@ -25,7 +25,7 @@ export default function Home({ onBook, onUpcoming }: Props) {
       <section className="audience">
         <article className="card audience-card">
           <h2>Владельцам</h2>
-          <p className="hint">Владелец управляет типами встреч и расписанием.</p>
+          <p className="hint">Владелец управляет типами встреч и доступностью.</p>
           <ol>
             <li>
               Создайте тип встречи: название, длительность и описание звонка.
@@ -43,12 +43,12 @@ export default function Home({ onBook, onUpcoming }: Props) {
           <ol>
             <li>Откройте публичную ссылку на тип встречи.</li>
             <li>Выберите дату и свободный слот.</li>
-            <li>Оставьте имя и e-mail — бронь готова.</li>
+            <li>Оставьте имя и email — бронь готова.</li>
           </ol>
         </article>
       </section>
 
-      <section className="card now">
+      <section className="card features">
         <h2>Что работает сейчас</h2>
         <ul>
           <li>Фиксированные 30-минутные слоты с 09:00 до 18:00.</li>

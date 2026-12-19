@@ -141,13 +141,13 @@ h2 {
 }
 
 .audience-card ol,
-.now ul {
+.features ul {
   margin: 0.5rem 0 0;
   padding-left: 1.25rem;
 }
 
 .audience-card li,
-.now li {
+.features li {
   margin-bottom: 0.4rem;
 }
 
