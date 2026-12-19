@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -106,5 +107,39 @@ func TestTakenTimes(t *testing.T) {
 	}
 	if len(other) != 1 || !other["09:00"] {
 		t.Errorf("неверный набор занятых слотов другого дня: %v", other)
+	}
+}
+
+func TestOpenInvalidPath(t *testing.T) {
+	t.Parallel()
+
+	// Каталог отсутствует — создать файл базы не получится.
+	path := filepath.Join(t.TempDir(), "no-such-dir", "bookings.db")
+	if _, err := Open(path); err == nil {
+		t.Error("ожидалась ошибка открытия базы в несуществующем каталоге")
+	}
+}
+
+func TestOperationsAfterClose(t *testing.T) {
+	t.Parallel()
+	s := openTestStorage(t)
+
+	now := time.Date(2026, 3, 27, 14, 40, 0, 0, time.UTC)
+	if _, err := s.Create(domain.BookingRequest{Date: "2026-03-28", Time: "09:00"}, now); err != nil {
+		t.Fatalf("ошибка создания брони: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("ошибка закрытия базы: %v", err)
+	}
+
+	// Все операции после закрытия базы должны возвращать ошибку.
+	if _, err := s.TakenTimes("2026-03-28"); err == nil {
+		t.Error("ожидалась ошибка выборки слотов после закрытия базы")
+	}
+	if _, err := s.Create(domain.BookingRequest{Date: "2026-03-29", Time: "09:00"}, now); err == nil {
+		t.Error("ожидалась ошибка сохранения после закрытия базы")
+	}
+	if _, err := s.ListUpcoming(); err == nil {
+		t.Error("ожидалась ошибка списка броней после закрытия базы")
 	}
 }

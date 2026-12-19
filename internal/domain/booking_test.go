@@ -89,3 +89,52 @@ func TestIsPast(t *testing.T) {
 		t.Error("вчерашний слот не определён как прошедший")
 	}
 }
+
+func TestIsPastInvalidInput(t *testing.T) {
+	t.Parallel()
+
+	// Некорректные дата и время не парсятся — слот считается прошедшим.
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.Local)
+	if !IsPast("28.03.2026", "09:00", now) {
+		t.Error("некорректная дата должна считаться прошедшей")
+	}
+	if !IsPast("2026-03-28", "nine", now) {
+		t.Error("некорректное время должно считаться прошедшим")
+	}
+}
+
+func TestSlotKeyAndLabel(t *testing.T) {
+	t.Parallel()
+
+	if got := SlotKey("2026-03-28", "09:00"); got != "2026-03-28 09:00" {
+		t.Errorf("неверный ключ слота: %q", got)
+	}
+	if got := SlotLabel("2026-03-28", "09:00"); got != "2026-03-28-09:00" {
+		t.Errorf("неверная метка слота: %q", got)
+	}
+}
+
+func TestNormalizeTrimsAndHandlesEmailWithoutAt(t *testing.T) {
+	t.Parallel()
+
+	now := time.UnixMilli(1000)
+
+	// Пробелы вокруг имени и email обрезаются.
+	r := BookingRequest{
+		Date:  "2026-03-28",
+		Time:  "09:00",
+		Name:  "  Иван ",
+		Email: " ivan@example.com ",
+	}
+	r = r.Normalize(now)
+	if r.Name != "Иван" || r.Email != "ivan@example.com" {
+		t.Errorf("пробелы не обрезаны: %q %q", r.Name, r.Email)
+	}
+
+	// Email без @ — имя равно всему email.
+	r = BookingRequest{Date: "2026-03-28", Time: "09:00", Email: "ivan"}
+	r = r.Normalize(now)
+	if r.Name != "ivan" {
+		t.Errorf("ожидалось имя ivan, получено %q", r.Name)
+	}
+}

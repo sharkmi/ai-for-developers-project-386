@@ -1,0 +1,41 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import App from './App'
+
+function mockEmptyUpcoming() {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ bookings: [] }),
+    })),
+  )
+}
+
+describe('App', () => {
+  it('открывается с главной страницы', () => {
+    render(<App />)
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Календарь звонков' }),
+    ).toBeDefined()
+  })
+
+  it('переключается между разделами и возвращается на главную', async () => {
+    mockEmptyUpcoming()
+    render(<App />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Записаться' }))
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Запись на звонок' }),
+    ).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Предстоящие события' }))
+    expect(await screen.findByText('Пока нет записей на звонок.')).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: /Calendar/ }))
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Календарь звонков' }),
+    ).toBeDefined()
+  })
+})

@@ -1,0 +1,90 @@
+import { describe, expect, it, vi } from 'vitest'
+import { ApiError, createBooking, fetchSlots, fetchUpcoming } from './api'
+
+// Заглушка ответа fetch: в jsdom полного Response нет.
+function jsonResponse(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  }
+}
+
+describe('api', () => {
+  it('fetchSlots запрашивает сетку слотов с закодированной датой', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ slots: [] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const data = await fetchSlots('2026-03-28')
+
+    expect(data.slots).toEqual([])
+    expect(fetchMock).toHaveBeenCalledOnce()
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/slots?date=2026-03-28')
+    expect(init?.headers).toMatchObject({ 'Content-Type': 'application/json' })
+  })
+
+  it('createBooking отправляет POST с телом JSON', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ booking: { id: 1 } }, 201))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await createBooking({ date: '2026-03-28', time: '09:00', name: 'Иван' })
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/bookings')
+    expect(init?.method).toBe('POST')
+    expect(JSON.parse(String(init?.body))).toEqual({
+      date: '2026-03-28',
+      time: '09:00',
+      name: 'Иван',
+    })
+  })
+
+  it('fetchUpcoming запрашивает предстоящие брони', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ bookings: [] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const data = await fetchUpcoming()
+
+    expect(data.bookings).toEqual([])
+    const [url] = fetchMock.mock.calls[0] as [string]
+    expect(url).toBe('/api/bookings/upcoming')
+  })
+
+  it('бросает ApiError с сообщением сервера', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse({ error: 'слот уже занят' }, 409)),
+    )
+
+    const error: unknown = await createBooking({
+      date: '2026-03-28',
+      time: '09:00',
+    }).catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).status).toBe(409)
+    expect((error as ApiError).message).toBe('слот уже занят')
+  })
+
+  it('использует сообщение по умолчанию, если тело ответа не JSON', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 500,
+        json: async () => {
+          throw new Error('не JSON')
+        },
+      }),
+    )
+
+    const error: unknown = await fetchUpcoming().catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).status).toBe(500)
+    expect((error as ApiError).message).toBe('Ошибка запроса: 500')
+  })
+})

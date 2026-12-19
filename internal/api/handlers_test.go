@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -178,5 +179,68 @@ func TestHandleUpcoming(t *testing.T) {
 	}
 	if payload.Bookings[0].Time != "09:00" {
 		t.Errorf("брони отсортированы неверно: %v", payload.Bookings)
+	}
+}
+
+func TestHandleSlotsMissingDate(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/slots", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("ожидался 400, получен %d", rec.Code)
+	}
+}
+
+func TestHandleCreateBookingValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"битая дата", `{"date":"28.03.2026","time":"09:00"}`},
+		{"битое время", `{"date":"2026-03-28","time":"nine"}`},
+		{"вне сетки", `{"date":"2026-03-28","time":"08:00"}`},
+		{"плохой email", `{"date":"2026-03-28","time":"09:00","email":"not-an-email"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, mux := newTestServer(t)
+
+			req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(tt.body))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
+			}
+			var payload bookingError
+			decode(t, rec, &payload)
+			if payload.Error == "" {
+				t.Error("ожидалось сообщение об ошибке в ответе")
+			}
+		})
+	}
+}
+
+func TestHandleUpcomingEmpty(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/bookings/upcoming", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ожидался 200, получен %d", rec.Code)
+	}
+	// Пустой список — это массив, а не null.
+	if !strings.Contains(rec.Body.String(), `"bookings":[]`) {
+		t.Errorf("ожидался пустой массив, получен: %s", rec.Body.String())
 	}
 }

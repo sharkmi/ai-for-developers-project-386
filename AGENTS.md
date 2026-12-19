@@ -18,8 +18,8 @@
 ## Проверки
 
 - `make check` — все проверки проекта (то же, что запускает CI): golangci-lint,
-  oxlint `--deny-warnings`, `tsc -b`, `go test ./...`, typos, betterleaks
-  (история коммитов) и govulncheck.
+  oxlint `--deny-warnings`, `tsc -b`, vitest (фронтенд-тесты), `go test ./...`,
+  typos, betterleaks (история коммитов) и govulncheck.
 - Инструменты и их версии закреплены в `mise.toml` (`mise install`); задачи
   `check` и `fix` — там же. `make fix` — безопасные автофиксы.
 - `make vuln` — govulncheck отдельно (нужен интернет).
@@ -57,6 +57,8 @@
   `web/embed.go` — отдельный пакет `web` (встраивание + SPA-фолбэк на `index.html`),
   приложение — в `web/src/`.
 - Go-тесты table-driven (`testing`/`httptest`), база `:memory:`, фиксированное `now`.
+- Фронтенд-тесты — vitest + jsdom + @testing-library/react; файлы `*.test.ts(x)`
+  рядом с кодом, запуск — `cd web && npm test` (`npm run test:watch` — наблюдение).
 
 ## Конвенции
 

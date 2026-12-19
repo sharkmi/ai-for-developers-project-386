@@ -43,7 +43,6 @@ export default function Booking() {
 
   const loadSlots = useCallback(async (date: string) => {
     setLoading(true)
-    setError(null)
     try {
       const data = await fetchSlots(date)
       setSlots(data.slots)

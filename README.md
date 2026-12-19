@@ -12,7 +12,8 @@
 
 - **Бэкенд:** Go (стандартный `net/http`), SQLite через `modernc.org/sqlite` (чистый Go, без CGO)
 - **Фронтенд:** React 19 + Vite + TypeScript; сборка встраивается в бинарник через `go:embed`
-- **Тесты:** `testing` + `httptest` (Go), table-driven; линтеры — `gofmt` и `oxlint`
+- **Тесты:** `testing` + `httptest` (Go), `vitest` + Testing Library (React);
+  линтеры — `gofmt` и `oxlint`
 
 ## Установка
 
@@ -52,8 +53,9 @@ make web-dev   # vite dev-server на :5173, запросы /api проксир�
 ### Тесты и проверки
 
 ```bash
-make test   # go test ./...
-make lint   # gofmt + oxlint
+make test           # go test ./... (тесты бэкенда)
+cd web && npm test  # vitest (тесты фронтенда)
+make lint           # gofmt + oxlint
 ```
 
 ### API
