@@ -1,7 +1,7 @@
 # Тулчейн проекта: разработчики и CI используют одни и те же версии.
 # Установка: mise install. Задачи: mise run check / mise run fix.
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 node = "26.13.1"
 "aqua:golangci/golangci-lint" = "2.16.0"
 "aqua:crate-ci/typos" = "1.53.0"
