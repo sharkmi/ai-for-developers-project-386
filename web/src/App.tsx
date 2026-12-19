@@ -37,7 +37,12 @@ export default function App() {
       </header>
 
       <main className="main">
-        {page === 'home' && <Home onBook={() => setPage('book')} />}
+        {page === 'home' && (
+          <Home
+            onBook={() => setPage('book')}
+            onUpcoming={() => setPage('upcoming')}
+          />
+        )}
         {page === 'book' && <Booking />}
         {page === 'upcoming' && <Upcoming />}
       </main>

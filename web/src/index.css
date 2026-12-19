@@ -100,16 +100,62 @@ h2 {
 }
 
 .home {
-  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
 }
 
-.home ul {
+.hero {
+  max-width: 640px;
+}
+
+.hero h1 {
+  font-size: 2rem;
+}
+
+.hero-tagline {
+  color: #4b5563;
   margin: 0 0 1.25rem;
+}
+
+.hero-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.audience {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+@media (max-width: 700px) {
+  .audience {
+    grid-template-columns: 1fr;
+  }
+}
+
+.audience-card h2 {
+  margin-bottom: 0.25rem;
+}
+
+.audience-card ol,
+.now ul {
+  margin: 0.5rem 0 0;
   padding-left: 1.25rem;
 }
 
-.home li {
+.audience-card li,
+.now li {
   margin-bottom: 0.4rem;
+}
+
+.audience-card code {
+  background: #f3f4f6;
+  border-radius: 4px;
+  padding: 0.1rem 0.35rem;
+  font-size: 0.85em;
 }
 
 .button {
