@@ -34,6 +34,13 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/bookings/upcoming", s.HandleUpcoming)
 	mux.HandleFunc("GET /api/meeting-types", s.HandleListMeetingTypes)
 	mux.HandleFunc("POST /api/meeting-types", s.HandleCreateMeetingType)
+	mux.HandleFunc("GET /health", s.HandleHealth)
+}
+
+// HandleHealth отдаёт простую liveness-проверку для healthcheck контейнера:
+// 200 {"status":"ok"}. Операционный эндпоинт, не доменное API — вне TypeSpec-контракта.
+func (s *Server) HandleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 }
 
 // HandleSlots отдаёт сетку слотов на день с актуальными статусами.
