@@ -173,10 +173,10 @@ func (s *Storage) createInTransaction(ctx context.Context, conn *sql.Conn, req d
 	return domain.Booking{
 		ID:            id,
 		MeetingTypeID: req.MeetingTypeID,
-		UserName:      req.Name,
-		UserEmail:     req.Email,
+		GuestName:     req.Name,
+		GuestEmail:    req.Email,
 		Comment:       req.Comment,
-		StartAt:       startAt,
+		Start:         startAt,
 		CreatedAt:     createdAt,
 	}, nil
 }
@@ -233,7 +233,7 @@ func (s *Storage) ListUpcoming() ([]domain.OwnerBooking, error) {
 	for rows.Next() {
 		var b domain.OwnerBooking
 		if err := rows.Scan(
-			&b.ID, &b.MeetingTypeID, &b.UserName, &b.UserEmail, &b.Comment, &b.StartAt, &b.CreatedAt,
+			&b.ID, &b.MeetingTypeID, &b.GuestName, &b.GuestEmail, &b.Comment, &b.Start, &b.CreatedAt,
 			&b.MeetingType.ID, &b.MeetingType.Title, &b.MeetingType.Description, &b.MeetingType.DurationMinutes,
 		); err != nil {
 			return nil, fmt.Errorf("не удалось прочитать бронь: %w", err)
