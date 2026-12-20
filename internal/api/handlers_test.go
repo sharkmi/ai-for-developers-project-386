@@ -55,6 +55,26 @@ func assertInternalError(t *testing.T, rec *httptest.ResponseRecorder) {
 	}
 }
 
+func TestHandleHealth(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ожидался 200, получен %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Status string `json:"status"`
+	}
+	decode(t, rec, &payload)
+	if payload.Status != "ok" {
+		t.Errorf("ожидался status=ok, получен %q", payload.Status)
+	}
+}
+
 func getSlots(t *testing.T, mux *http.ServeMux, date, meetingTypeID string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/slots?date="+date+"&id="+meetingTypeID, nil)
