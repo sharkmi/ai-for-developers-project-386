@@ -14,6 +14,13 @@ export interface Booking {
   createdAt: string
 }
 
+export interface MeetingType {
+  id: string
+  title: string
+  description: string
+  durationMinutes: number
+}
+
 export class ApiError extends Error {
   status: number
 
@@ -62,4 +69,20 @@ export function createBooking(body: {
 
 export function fetchUpcoming(): Promise<{ bookings: Booking[] }> {
   return request('/api/bookings/upcoming')
+}
+
+export function fetchMeetingTypes(): Promise<{ meetingTypes: MeetingType[] }> {
+  return request('/api/meeting-types')
+}
+
+export function createMeetingType(body: {
+  id: string
+  title: string
+  description: string
+  durationMinutes: number
+}): Promise<{ meetingType: MeetingType }> {
+  return request('/api/meeting-types', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
 }

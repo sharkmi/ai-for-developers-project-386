@@ -57,4 +57,44 @@ describe('App', () => {
     )
     expect(await screen.findByText('Пока нет записей на звонок.')).toBeDefined()
   })
+
+  it('открывает публичный список типов встреч', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        json: async () =>
+          url === '/api/meeting-types'
+            ? {
+                meetingTypes: [
+                  {
+                    id: 'intro',
+                    title: 'Знакомство',
+                    description: 'Первый звонок',
+                    durationMinutes: 30,
+                  },
+                ],
+              }
+            : { bookings: [] },
+      })),
+    )
+    render(<App />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Типы встреч' }))
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Знакомство' }),
+    ).toBeDefined()
+  })
+
+  it('открывает раздел Владельца с формой создания типа', async () => {
+    mockEmptyUpcoming()
+    render(<App />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Владелец' }))
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Владелец' }),
+    ).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Создать' })).toBeDefined()
+  })
 })

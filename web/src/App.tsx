@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import Booking from './pages/Booking'
 import Home from './pages/Home'
+import MeetingTypes from './pages/MeetingTypes'
+import Owner from './pages/Owner'
 import Upcoming from './pages/Upcoming'
 
-type Page = 'home' | 'book' | 'upcoming'
+type Page = 'home' | 'book' | 'types' | 'upcoming' | 'owner'
 
 export default function App() {
   const [page, setPage] = useState<Page>('home')
@@ -28,10 +30,24 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={page === 'types' ? 'active' : ''}
+            onClick={() => setPage('types')}
+          >
+            Типы встреч
+          </button>
+          <button
+            type="button"
             className={page === 'upcoming' ? 'active' : ''}
             onClick={() => setPage('upcoming')}
           >
             Предстоящие события
+          </button>
+          <button
+            type="button"
+            className={page === 'owner' ? 'active' : ''}
+            onClick={() => setPage('owner')}
+          >
+            Владелец
           </button>
         </nav>
       </header>
@@ -44,7 +60,9 @@ export default function App() {
           />
         )}
         {page === 'book' && <Booking />}
+        {page === 'types' && <MeetingTypes />}
         {page === 'upcoming' && <Upcoming />}
+        {page === 'owner' && <Owner />}
       </main>
     </div>
   )
