@@ -19,12 +19,14 @@
 
 Реализованы три эндпоинта API:
 
-- `GET /api/slots?date=YYYY-MM-DD` — сетка слотов дня (09:00–18:00, шаг 30 мин)
-  со статусами `available` / `taken`;
-- `POST /api/bookings` — бронь `{"date","time","name","email"}`; имя и email
+- `GET /api/slots?date=YYYY-MM-DD` — сетка слотов дня в поясе Владельца
+  (09:00–18:00, шаг 30 мин) со статусами `available` / `taken`; слоты —
+  моменты RFC3339 в UTC, ответ подписывает часовой пояс Владельца;
+- `POST /api/bookings` — бронь `{"date","start","name","email"}`, где дата —
+  день Владельца, `start` — момент начала слота в RFC3339; имя и email
   необязательны (без них создаётся демо-пользователь); ответ `201`, занятый
   слот — `409`;
-- `GET /api/bookings/upcoming` — список предстоящих событий.
+- `GET /api/bookings/upcoming` — список предстоящих броней.
 
 ## Сборка и запуск
 
@@ -74,40 +76,47 @@
   по SIGINT/SIGTERM, `ReadHeaderTimeout` 5 с, middleware логирует каждый запрос.
 - `internal/domain` — чистая логика без зависимостей от API и хранилища
   (контролирует depguard в `.golangci.yml`): сетка слотов 09:00–18:00 с шагом
-  30 минут (константы `DayStartHour`/`DayEndHour`/`SlotMinutes` в `slot.go`),
-  валидация даты/времени, тип `Booking`, `BookingRequest.Validate`/`Normalize`
+  30 минут в поясе Владельца (константы `DayStartHour`/`DayEndHour`/`SlotMinutes`
+  и `OwnerTimeZone` в `slot.go`), `WindowForDay`/`GenerateSlots`/`BookingStart`,
+  тип `Booking`, `BookingRequest.Validate`/`Normalize`
   (демо-пользователь при пустых имени/email), `IsPast`, доменные ошибки
   (`ErrSlotTaken`, `ErrPastSlot`, `ErrUnknownSlot`, `ErrInvalidBooking`).
 - `internal/storage` — SQLite: схема создаётся в `Open()`, миграций нет;
-  таблица `bookings` с `UNIQUE(slot_date, slot_time)` делает двойную бронь
-  невозможной (нарушение маппится в `domain.ErrSlotTaken`); одно соединение
-  (`MaxOpenConns(1)`); `created_at` хранится в UTC RFC3339.
-- `internal/api` — `Server` с хранилищем и подменяемой функцией `now`
-  (в тестах задаётся фиксированное время). Ответы — JSON-конверты `{"slots":…}`,
-  `{"booking":…}`, `{"bookings":…}`; ошибки — `{"error": "…"}`.
+  таблица `bookings` с `UNIQUE(start_at)` (момент начала брони в UTC) делает
+  двойную бронь одного момента невозможной (нарушение маппится в
+  `domain.ErrSlotTaken`); одно соединение (`MaxOpenConns(1)`); `start_at`
+  и `created_at` хранятся в UTC RFC3339.
+- `internal/api` — `Server` с хранилищем, подменяемыми функцией `now` и часовым
+  поясом Владельца (в тестах задаются фиксированные время и пояс). Ответы —
+  JSON-конверты `{"slots":…}`, `{"booking":…}`, `{"bookings":…}`; ошибки —
+  `{"error": "…"}`.
 - `web/` — два пакета: `web` (корень, `embed.go`: встраивание + SPA-фолбэк
   на `index.html`) и приложение в `web/src/`. React без роутера: страницы
   (`Home` — лендинг, `Booking` — фазы choose → confirm → done, `Upcoming`)
   переключаются через `useState` в `App.tsx`; общие компоненты — `Calendar`,
-  `SlotList`; HTTP-клиент — `api.ts` с классом `ApiError`.
+  `SlotList`; HTTP-клиент — `api.ts` с классом `ApiError`; форматирование
+  моментов в поясе Гостя — `time.ts` (Intl).
 
 ### Модель времени
 
-Текущая реализация парсит слоты в `time.Local` (`domain.SlotDateTime`). Целевое
-решение — полный переход на UTC (ADR 0001: все моменты времени хранятся в UTC,
-доступность — в IANA-поясе владельца, конвертация для гостя — на краях системы).
-Выводы по вычислению слотов в UTC-модели (DST, границы дня, конвертация для
-гостя) — `research/slot-computation-utc.md` (тикет #3): исследование код не
-меняет, это отправная точка тикетов-слайсов реализации.
+Реализовано по ADR 0001 (тикет #13): слоты вычисляются в IANA-поясе Владельца
+(`OwnerTimeZone` = `Europe/Moscow`), моменты броней хранятся в UTC, API отдаёт
+время в RFC3339 UTC. Гость видит время в своём часовом поясе: конвертация
+выполняется на фронтенде через Intl (пояс браузера), параметра «пояс Гостя»
+на сервере нет. Выводы по вычислению слотов в UTC-модели (DST, границы дня,
+конвертация для гостя) — `research/slot-computation-utc.md` (тикет #3).
 
 ## Тестирование
 
 - Go-тесты table-driven (`testing`/`httptest`): база `:memory:`, фиксированный
-  `now` (поле `Server.now`, опорное время тестов — `2026-03-27 12:00:00`
-  в локальной зоне), `t.Parallel()`. Запуск — `make test` (= `go test ./...`).
+  `now` (поле `Server.now`, опорное время тестов — `2026-03-27T12:00:00Z`),
+  часовой пояс Владельца подменяется полем `Server.ownerLoc`, `t.Parallel()`.
+  Запуск — `make test` (= `go test ./...`).
 - Фронтенд-тесты — vitest + jsdom + @testing-library/react; файлы `*.test.ts(x)`
-  рядом с кодом; `fetch` подменяется через `vi.stubGlobal`. Запуск —
-  `cd web && npm test` (`npm run test:watch` — наблюдение).
+  рядом с кодом; `fetch` подменяется через `vi.stubGlobal`; часовой пояс тестов
+  фиксирован в `test-setup.ts` (America/New_York), чтобы форматирование времени
+  не зависело от машины. Запуск — `cd web && npm test`
+  (`npm run test:watch` — наблюдение).
 - Тесты на то, что SPA-фолбэк и встроенный `dist` работают, — в `web/embed_test.go`.
 - Точечный запуск: `go test ./internal/api -run TestHandleSlots` (Go),
   `cd web && npx vitest run src/pages/Booking.test.tsx` (фронтенд).
