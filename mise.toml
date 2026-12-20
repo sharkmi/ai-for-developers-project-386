@@ -15,6 +15,7 @@ run = [
   "cd web && npm run lint",
   "cd web && npm run typecheck",
   "cd web && npm run test",
+  "cd contracts && npm run compile",
   "go test ./...",
   "typos",
   "betterleaks git .",

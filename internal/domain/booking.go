@@ -26,10 +26,10 @@ const BookingWindowDays = 14
 type Booking struct {
 	ID            int64  `json:"id"`
 	MeetingTypeID string `json:"meetingTypeId"`
-	UserName      string `json:"userName"`
-	UserEmail     string `json:"userEmail"`
+	GuestName     string `json:"guestName"`
+	GuestEmail    string `json:"guestEmail"`
 	Comment       string `json:"comment"`
-	StartAt       string `json:"startAt"`
+	Start         string `json:"start"`
 	CreatedAt     string `json:"createdAt"`
 }
 

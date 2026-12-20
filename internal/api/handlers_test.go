@@ -478,7 +478,7 @@ func TestHandleCreateBooking(t *testing.T) {
 		Booking domain.Booking `json:"booking"`
 	}
 	decode(t, rec, &payload)
-	if payload.Booking.UserName != "Иван" || payload.Booking.UserEmail != "ivan@example.com" {
+	if payload.Booking.GuestName != "Иван" || payload.Booking.GuestEmail != "ivan@example.com" {
 		t.Errorf("данные брони возвращены неверно: %+v", payload.Booking)
 	}
 	// Бронь связывается с типом встречи.
@@ -486,8 +486,8 @@ func TestHandleCreateBooking(t *testing.T) {
 		t.Errorf("ожидался тип встречи intro, получен %s", payload.Booking.MeetingTypeID)
 	}
 	// Момент брони — RFC3339 в UTC.
-	if payload.Booking.StartAt != "2026-03-28T06:00:00Z" {
-		t.Errorf("ожидался момент начала 06:00Z, получен %s", payload.Booking.StartAt)
+	if payload.Booking.Start != "2026-03-28T06:00:00Z" {
+		t.Errorf("ожидался момент начала 06:00Z, получен %s", payload.Booking.Start)
 	}
 	// Комментарий необязателен: пустой возвращается пустым.
 	if payload.Booking.Comment != "" {
@@ -503,8 +503,8 @@ func TestHandleCreateBooking(t *testing.T) {
 	if payload.Booking.Comment != "Позвоните за 10 минут" {
 		t.Errorf("комментарий не возвращён: %q", payload.Booking.Comment)
 	}
-	if payload.Booking.StartAt != "2026-03-28T07:00:00Z" {
-		t.Errorf("ожидался момент начала 07:00Z, получен %s", payload.Booking.StartAt)
+	if payload.Booking.Start != "2026-03-28T07:00:00Z" {
+		t.Errorf("ожидался момент начала 07:00Z, получен %s", payload.Booking.Start)
 	}
 }
 
@@ -731,8 +731,8 @@ func TestHandleCreateBookingSameMomentDifferentZone(t *testing.T) {
 		Booking domain.Booking `json:"booking"`
 	}
 	decode(t, rec, &payload)
-	if payload.Booking.StartAt != "2026-03-28T06:00:00Z" {
-		t.Errorf("момент не нормализован в UTC: %s", payload.Booking.StartAt)
+	if payload.Booking.Start != "2026-03-28T06:00:00Z" {
+		t.Errorf("момент не нормализован в UTC: %s", payload.Booking.Start)
 	}
 
 	// Тот же момент в виде «Z» — конфликт.
@@ -921,7 +921,7 @@ func TestHandleUpcoming(t *testing.T) {
 	if len(payload.Bookings) != 2 {
 		t.Fatalf("ожидалось 2 брони, получено %d", len(payload.Bookings))
 	}
-	if payload.Bookings[0].StartAt != "2026-03-28T06:00:00Z" {
+	if payload.Bookings[0].Start != "2026-03-28T06:00:00Z" {
 		t.Errorf("брони отсортированы неверно: %v", payload.Bookings)
 	}
 	// Бронь содержит ссылку на тип встречи и комментарий.
@@ -1050,17 +1050,17 @@ func TestHandleUpcomingAllTypes(t *testing.T) {
 	}
 	// Сортировка по моменту начала: intro 09:00 MSK раньше deep 10:00 MSK.
 	first, second := payload.Bookings[0], payload.Bookings[1]
-	if first.StartAt != "2026-03-28T06:00:00Z" || first.MeetingTypeID != "intro" {
+	if first.Start != "2026-03-28T06:00:00Z" || first.MeetingTypeID != "intro" {
 		t.Errorf("первая бронь неверна: %+v", first)
 	}
-	if second.StartAt != "2026-03-28T07:00:00Z" || second.MeetingTypeID != "deep" {
+	if second.Start != "2026-03-28T07:00:00Z" || second.MeetingTypeID != "deep" {
 		t.Errorf("вторая бронь неверна: %+v", second)
 	}
 	// У каждой брони есть тип встречи и данные Гостя.
 	if first.MeetingType.Title != "Тип intro" || first.MeetingType.DurationMinutes != 30 {
 		t.Errorf("тип intro неверен: %+v", first.MeetingType)
 	}
-	if first.UserName != "Иван" || first.UserEmail != "ivan@example.com" {
+	if first.GuestName != "Иван" || first.GuestEmail != "ivan@example.com" {
 		t.Errorf("данные Гостя неверны: %+v", first)
 	}
 	if second.MeetingType.Title != "Тип deep" || second.MeetingType.DurationMinutes != 60 {

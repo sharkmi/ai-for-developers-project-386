@@ -62,8 +62,8 @@ func TestCreateAndList(t *testing.T) {
 	if booking.ID == 0 {
 		t.Error("ожидался ненулевой id брони")
 	}
-	if booking.StartAt != "2026-03-28T06:00:00Z" {
-		t.Errorf("ожидался момент начала 06:00Z, получено %s", booking.StartAt)
+	if booking.Start != "2026-03-28T06:00:00Z" {
+		t.Errorf("ожидался момент начала 06:00Z, получено %s", booking.Start)
 	}
 	if booking.CreatedAt != now.UTC().Format(time.RFC3339) {
 		t.Errorf("неверное время создания: %s", booking.CreatedAt)
@@ -92,7 +92,7 @@ func TestCreateAndList(t *testing.T) {
 	if len(bookings) != 2 {
 		t.Fatalf("ожидалось 2 брони, получено %d", len(bookings))
 	}
-	if bookings[0].StartAt != "2026-03-28T06:00:00Z" || bookings[1].StartAt != "2026-03-28T07:00:00Z" {
+	if bookings[0].Start != "2026-03-28T06:00:00Z" || bookings[1].Start != "2026-03-28T07:00:00Z" {
 		t.Errorf("брони отсортированы неверно: %v", bookings)
 	}
 	if bookings[0].MeetingTypeID != "intro" || bookings[0].Comment != "Позвоните за 10 минут" {

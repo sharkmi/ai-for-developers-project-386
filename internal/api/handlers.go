@@ -164,7 +164,7 @@ func (s *Server) HandleUpcoming(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.now()
 	for i := range bookings {
-		start, err := time.Parse(time.RFC3339, bookings[i].StartAt)
+		start, err := time.Parse(time.RFC3339, bookings[i].Start)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
 			return
