@@ -1,9 +1,17 @@
 import { useEffect, useState } from 'react'
-import { fetchUpcoming, type Booking } from '../api'
+import { fetchUpcoming, type UpcomingBooking } from '../api'
 import { formatDateTime } from '../time'
 
+// Подписи статусов броней — канонические термины глоссария: «предстоящая»
+// (Upcoming) и «завершена» (Completed, присваивается автоматически
+// прошедшим броням).
+const STATUS_LABELS: Record<UpcomingBooking['status'], string> = {
+  upcoming: 'Предстоящая',
+  completed: 'Завершена',
+}
+
 export default function Upcoming() {
-  const [bookings, setBookings] = useState<Booking[] | null>(null)
+  const [bookings, setBookings] = useState<UpcomingBooking[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -34,6 +42,8 @@ export default function Upcoming() {
         <ul className="bookings">
           {bookings.map((b) => (
             <li key={b.id} className="card booking">
+              <p className="booking-type">{b.meetingType.title}</p>
+              <p className="booking-status">{STATUS_LABELS[b.status]}</p>
               <p className="booking-name">{b.userName}</p>
               <p className="booking-email">{b.userEmail}</p>
               <p>Слот: {formatDateTime(b.startAt)}</p>

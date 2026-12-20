@@ -33,8 +33,10 @@
   момент начала слота в RFC3339; имя и email обязательны (механизм
   демо-пользователя отменён), комментарий необязателен; ответ `201`,
   занятый момент — `409`, ошибка валидации или дата вне окна — `400`;
-- `GET /api/bookings/upcoming` — список предстоящих броней со ссылкой
-  на тип встречи и комментарием.
+- `GET /api/bookings/upcoming` — список предстоящих броней: все типы
+  в одном списке, отсортированном по моменту начала; у каждой брони —
+  тип встречи, данные Гостя и комментарий, а также статус, вычисляемый
+  при чтении (`upcoming` / `completed`; статус не хранится — ADR 0005).
 
 ## Сборка и запуск
 
@@ -90,8 +92,10 @@
   `BookingWindowDays`/`ValidateDateInWindow` (решение D1), `WindowForDay`/
   `GenerateSlots`/`BookingStart`, тип `MeetingType`, тип `Booking`,
   `BookingRequest.Validate`/`Normalize` (имя и email обязательны),
-  `IsPast`, доменные ошибки (`ErrSlotTaken`, `ErrPastSlot`, `ErrUnknownSlot`,
-  `ErrInvalidBooking`, `ErrDateOutsideWindow`, `ErrMeetingTypeNotFound`).
+  `IsPast`, статус брони `BookingStatusFor` (вычисляется при чтении:
+  «предстоящая» / «завершена», ADR 0005), доменные ошибки (`ErrSlotTaken`,
+  `ErrPastSlot`, `ErrUnknownSlot`, `ErrInvalidBooking`,
+  `ErrDateOutsideWindow`, `ErrMeetingTypeNotFound`).
 - `internal/storage` — SQLite: схема создаётся в `Open()`, миграций нет;
   таблицы `bookings` и `meeting_types`; бронь ссылается на тип встречи
   (`meeting_type_id`) и может содержать комментарий (`comment`);
@@ -108,7 +112,8 @@
 - `web/` — два пакета: `web` (корень, `embed.go`: встраивание + SPA-фолбэк
   на `index.html`) и приложение в `web/src/`. React без роутера: страницы
   (`Home` — лендинг, `Booking` — фазы type → choose → form → done,
-  `MeetingTypes`, `Upcoming`, `Owner`) переключаются через `useState`
+  `MeetingTypes`, `Upcoming` — брони всех типов со статусом, `Owner`)
+  переключаются через `useState`
   в `App.tsx`; общие компоненты — `Calendar` (окно записи `minDate`/`maxDate`),
   `SlotList`; HTTP-клиент — `api.ts` с классом `ApiError`; форматирование
   моментов в поясе Гостя — `time.ts` (Intl).

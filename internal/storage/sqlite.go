@@ -188,22 +188,30 @@ func sqliteTime(t time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04:05")
 }
 
-// ListUpcoming возвращает все брони, отсортированные по моменту начала.
-func (s *Storage) ListUpcoming() ([]domain.Booking, error) {
+// ListUpcoming возвращает все брони с типами встреч для списка Владельца:
+// все типы в одном списке, отсортированном по моменту начала. Статус брони
+// вычисляется вызывающей стороной при чтении (в хранилище он не хранится —
+// ADR 0005).
+func (s *Storage) ListUpcoming() ([]domain.OwnerBooking, error) {
 	rows, err := s.db.Query(
-		`SELECT id, meeting_type_id, user_name, user_email, comment, start_at, created_at
-		 FROM bookings
-		 ORDER BY start_at`,
+		`SELECT b.id, b.meeting_type_id, b.user_name, b.user_email, b.comment, b.start_at, b.created_at,
+		        mt.id, mt.title, mt.description, mt.duration_minutes
+		 FROM bookings b
+		 JOIN meeting_types mt ON mt.id = b.meeting_type_id
+		 ORDER BY b.start_at`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось получить список броней: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	var bookings []domain.Booking
+	var bookings []domain.OwnerBooking
 	for rows.Next() {
-		var b domain.Booking
-		if err := rows.Scan(&b.ID, &b.MeetingTypeID, &b.UserName, &b.UserEmail, &b.Comment, &b.StartAt, &b.CreatedAt); err != nil {
+		var b domain.OwnerBooking
+		if err := rows.Scan(
+			&b.ID, &b.MeetingTypeID, &b.UserName, &b.UserEmail, &b.Comment, &b.StartAt, &b.CreatedAt,
+			&b.MeetingType.ID, &b.MeetingType.Title, &b.MeetingType.Description, &b.MeetingType.DurationMinutes,
+		); err != nil {
 			return nil, fmt.Errorf("не удалось прочитать бронь: %w", err)
 		}
 		bookings = append(bookings, b)

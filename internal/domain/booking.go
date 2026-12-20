@@ -33,6 +33,15 @@ type Booking struct {
 	CreatedAt     string `json:"createdAt"`
 }
 
+// OwnerBooking — бронь с Типом встречи и статусом для списка Владельца:
+// тип и статус добавляются при чтении; статус не хранится и не переходит
+// вручную (ADR 0005: отмены нет, истории нет).
+type OwnerBooking struct {
+	Booking
+	MeetingType MeetingType   `json:"meetingType"`
+	Status      BookingStatus `json:"status"`
+}
+
 // BookingRequest — данные брони из запроса: день Владельца, момент начала
 // слота в RFC3339, тип встречи, обязательные имя и email Гостя и
 // необязательный комментарий.
@@ -137,4 +146,25 @@ func (r BookingRequest) Normalize() BookingRequest {
 // момент, равный «сейчас», не прошедший.
 func IsPast(start, now time.Time) bool {
 	return start.Before(now)
+}
+
+// BookingStatus — статус брони (глоссарий «Статус брони»): вычисляется при
+// чтении, не хранится и не переходит вручную (ADR 0005: отмены нет, истории нет).
+type BookingStatus string
+
+const (
+	// BookingStatusUpcoming — будущая бронь.
+	BookingStatusUpcoming BookingStatus = "upcoming"
+	// BookingStatusCompleted — прошедшая бронь: присваивается автоматически.
+	BookingStatusCompleted BookingStatus = "completed"
+)
+
+// BookingStatusFor вычисляет статус брони по моменту начала и «сейчас»:
+// прошедшая бронь — «завершена», иначе — «предстоящая». Момент, равный
+// «сейчас», не считается прошедшим (IsPast).
+func BookingStatusFor(start, now time.Time) BookingStatus {
+	if IsPast(start, now) {
+		return BookingStatusCompleted
+	}
+	return BookingStatusUpcoming
 }
