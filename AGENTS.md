@@ -38,6 +38,10 @@
   тип встречи, данные Гостя и комментарий, а также статус, вычисляемый
   при чтении (`upcoming` / `completed`; статус не хранится — ADR 0005).
 
+Помимо них у сервера есть операционный эндпоинт `GET /health` — liveness-проверка
+для healthcheck Docker-контейнера (ответ `200 {"status":"ok"}`); в
+TypeSpec-контракт эндпоинт не входит.
+
 ## Сборка и запуск
 
 - На свежем чекауте первым делом `make build`: ставит зависимости фронтенда
@@ -52,6 +56,11 @@
   `./bin/server -db :memory:` — база в памяти.
 - `make web-dev` — vite dev-server на :5173, запросы `/api` проксируются на :8080
   (`web/vite.config.ts`).
+- Docker-контур (тикет #26): `make docker-build` собирает образ (`Dockerfile`,
+  многоступенчатая сборка: фронтенд → бинарник → alpine), `make docker-up`
+  запускает сервис через `docker-compose.yml` (сервер на :8080, база в
+  именованном volume `bookings-data`, healthcheck — `/health`),
+  `make docker-down` останавливает сервис (volume с базой сохраняется).
 - Быстрая проверка типов фронтенда — `cd web && npm run typecheck` (`tsc -b`);
   в `npm run build` типы проверяются автоматически.
 - `contracts/` — контракт API на TypeSpec (требование программы курса, этап 1):

@@ -1,4 +1,4 @@
-.PHONY: build test lint run web-install web-build web-dev contracts-install clean check fix vuln hooks
+.PHONY: build test lint run web-install web-build web-dev docker-build docker-up docker-down contracts-install clean check fix vuln hooks
 
 ## Собрать фронтенд и бинарник сервера
 build: web-build
@@ -19,6 +19,18 @@ run:
 ## Запустить фронтенд в режиме разработки (vite + прокси на :8080)
 web-dev:
 	cd web && npm run dev
+
+## Собрать Docker-образ (имя — как в docker-compose.yml)
+docker-build:
+	docker compose build
+
+## Запустить сервис через docker-compose (сервер на :8080, база в именованном volume)
+docker-up:
+	docker compose up -d --build
+
+## Остановить сервис и удалить контейнеры (volume с базой сохраняется)
+docker-down:
+	docker compose down
 
 ## Установить зависимости контрактов TypeSpec (каталог contracts/)
 contracts-install:
