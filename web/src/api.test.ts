@@ -18,23 +18,23 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 describe('api', () => {
-  it('fetchSlots запрашивает сетку слотов с датой и получает пояс Владельца', async () => {
+  it('fetchSlots запрашивает сетку слотов дня и типа и получает пояс Владельца', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(jsonResponse({ slots: [], timeZone: 'Europe/Moscow' }))
     vi.stubGlobal('fetch', fetchMock)
 
-    const data = await fetchSlots('2026-03-28')
+    const data = await fetchSlots('2026-03-28', 'intro')
 
     expect(data.slots).toEqual([])
     expect(data.timeZone).toBe('Europe/Moscow')
     expect(fetchMock).toHaveBeenCalledOnce()
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('/api/slots?date=2026-03-28')
+    expect(url).toBe('/api/slots?date=2026-03-28&id=intro')
     expect(init?.headers).toMatchObject({ 'Content-Type': 'application/json' })
   })
 
-  it('createBooking отправляет POST с днём и моментом начала RFC3339', async () => {
+  it('createBooking отправляет POST с днём, моментом начала, типом и данными Гостя', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(jsonResponse({ booking: { id: 1 } }, 201))
@@ -43,7 +43,10 @@ describe('api', () => {
     await createBooking({
       date: '2026-03-28',
       start: '2026-03-28T06:00:00Z',
+      meetingTypeId: 'intro',
       name: 'Иван',
+      email: 'ivan@example.com',
+      comment: 'Позвоните за 10 минут',
     })
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
@@ -52,7 +55,10 @@ describe('api', () => {
     expect(JSON.parse(String(init?.body))).toEqual({
       date: '2026-03-28',
       start: '2026-03-28T06:00:00Z',
+      meetingTypeId: 'intro',
       name: 'Иван',
+      email: 'ivan@example.com',
+      comment: 'Позвоните за 10 минут',
     })
   })
 
@@ -76,6 +82,9 @@ describe('api', () => {
     const error: unknown = await createBooking({
       date: '2026-03-28',
       start: '2026-03-28T06:00:00Z',
+      meetingTypeId: 'intro',
+      name: 'Иван',
+      email: 'ivan@example.com',
     }).catch((e: unknown) => e)
 
     expect(error).toBeInstanceOf(ApiError)

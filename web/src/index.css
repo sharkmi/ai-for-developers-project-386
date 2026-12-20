@@ -303,7 +303,7 @@ h2 {
   font-weight: 600;
 }
 
-.calendar-day.past {
+.calendar-day.outside {
   color: #d1d5db;
   cursor: default;
 }

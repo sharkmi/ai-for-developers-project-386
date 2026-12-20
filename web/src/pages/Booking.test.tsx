@@ -10,10 +10,17 @@ const slots = [
 ]
 const ownerTimeZone = 'Europe/Moscow'
 
-// Заглушка API: слоты всегда свободные; бронь либо создаётся,
+const meetingTypes = [
+  { id: 'intro', title: 'Знакомство', description: 'Первый звонок', durationMinutes: 30 },
+]
+
+// Заглушка API: типы встреч и слоты всегда свободные; бронь либо создаётся,
 // либо (в режиме conflict) получает 409.
 function mockApi(options: { conflict?: boolean } = {}) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/meeting-types') {
+      return { ok: true, status: 200, json: async () => ({ meetingTypes }) }
+    }
     if (url.startsWith('/api/slots')) {
       return { ok: true, status: 200, json: async () => ({ slots, timeZone: ownerTimeZone }) }
     }
@@ -42,62 +49,103 @@ function enabledDayButton(): HTMLButtonElement {
   return enabled
 }
 
+// Проходит шаги «выбор типа → выбор дня → выбор слота» до формы брони.
+async function reachBookingForm() {
+  // Список типов загружается асинхронно.
+  fireEvent.click(await screen.findByRole('button', { name: 'Выбрать' }))
+  fireEvent.click(enabledDayButton())
+  expect(await screen.findByText('09:00 — 09:30')).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: /09:00/ }))
+  expect(await screen.findByText('Данные для брони')).toBeDefined()
+}
+
 describe('Booking', () => {
-  it('показывает начальный экран записи и пояс Гостя', () => {
+  it('показывает выбор типа встречи', async () => {
     mockApi()
     render(<Booking />)
     expect(
       screen.getByRole('heading', { level: 1, name: 'Запись на звонок' }),
     ).toBeDefined()
-    expect(screen.getByText('Календарь')).toBeDefined()
-    expect(screen.getByText('Статус слотов')).toBeDefined()
     expect(
-      screen.getByText('Выберите дату в календаре, а затем свободный слот.'),
+      await screen.findByRole('heading', { level: 2, name: 'Выберите тип встречи' }),
     ).toBeDefined()
-    // Время показывается в часовом поясе Гостя (пояс браузера).
-    expect(
-      screen.getByText(/Время показано в вашем часовом поясе: America\/New_York/),
-    ).toBeDefined()
+    expect(screen.getByRole('heading', { level: 3, name: 'Знакомство' })).toBeDefined()
+    expect(screen.getByText('Первый звонок')).toBeDefined()
+    expect(screen.getByText('Длительность: 30 мин')).toBeDefined()
   })
 
-  it('бронирует слот от выбора дня до экрана успеха', async () => {
+  it('бронирует слот от выбора типа до экрана успеха', async () => {
     const fetchMock = mockApi()
     render(<Booking />)
 
-    fireEvent.click(enabledDayButton())
-    expect(await screen.findByText('09:00 — 09:30')).toBeDefined()
-    // Пояс Владельца подписан после загрузки сетки.
-    expect(screen.getByText(/Часовой пояс Владельца: Europe\/Moscow/)).toBeDefined()
+    await reachBookingForm()
 
-    fireEvent.click(screen.getByRole('button', { name: /09:00/ }))
-    expect(await screen.findByText('Подтверждение записи')).toBeDefined()
-    // Выбранное время — в часовом поясе Гостя.
-    expect(screen.getByText('09:00')).toBeDefined()
+    // Имя и email обязательны, комментарий необязателен.
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Иван' } })
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'ivan@example.com' },
+    })
+    fireEvent.change(screen.getByLabelText('Комментарий'), {
+      target: { value: 'Позвоните за 10 минут' },
+    })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить запись' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Забронировать' }))
     expect(await screen.findByText('Бронь подтверждена. До встречи!')).toBeDefined()
+    // Экран успеха — без ссылки-токена (ADR 0005): ссылок на странице нет.
+    expect(screen.queryAllByRole('link')).toHaveLength(0)
 
-    // Бронь отправлена с днём Владельца и моментом начала слота в RFC3339.
+    // Слоты запрошены для выбранного типа встречи.
+    const slotsCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).startsWith('/api/slots'),
+    )
+    expect(String(slotsCall?.[0])).toContain('id=intro')
+
+    // Бронь отправлена с днём Владельца, моментом начала слота в RFC3339,
+    // типом встречи и данными Гостя.
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
     expect(post).toBeDefined()
-    const body = JSON.parse(String(post?.[1]?.body)) as { date: string; start: string }
+    const body = JSON.parse(String(post?.[1]?.body)) as Record<string, string>
     expect(body.start).toBe('2026-03-28T13:00:00Z')
+    expect(body.meetingTypeId).toBe('intro')
+    expect(body.name).toBe('Иван')
+    expect(body.email).toBe('ivan@example.com')
+    expect(body.comment).toBe('Позвоните за 10 минут')
     expect(body.date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  })
+
+  it('календарь активен только в окне записи', async () => {
+    mockApi()
+    render(<Booking />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Выбрать' }))
+
+    // Окно начинается с сегодняшнего дня: прошлый месяц недостижим,
+    // сегодняшний день активен.
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Предыдущий месяц' }).disabled,
+    ).toBe(true)
+    const today = new Date().getDate()
+    const todayButton = screen
+      .getAllByRole<HTMLButtonElement>('button', { name: /^\d{1,2}$/ })
+      .find((button) => Number(button.textContent) === today)
+    expect(todayButton?.disabled).toBe(false)
   })
 
   it('возвращает к выбору слота при конфликте 409', async () => {
     mockApi({ conflict: true })
     render(<Booking />)
 
-    fireEvent.click(enabledDayButton())
-    expect(await screen.findByText('09:00 — 09:30')).toBeDefined()
+    await reachBookingForm()
 
-    fireEvent.click(screen.getByRole('button', { name: /09:00/ }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Подтвердить запись' }))
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Иван' } })
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'ivan@example.com' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Забронировать' }))
 
     expect(
       await screen.findByText('Этот слот уже заняли. Выберите другой.'),
     ).toBeDefined()
-    expect(screen.queryByText('Подтверждение записи')).toBeNull()
+    expect(screen.queryByText('Данные для брони')).toBeNull()
   })
 })

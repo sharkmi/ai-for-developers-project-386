@@ -25,6 +25,11 @@ function dayButtons(): HTMLButtonElement[] {
   return screen.getAllByRole('button', { name: /^\d{1,2}$/ })
 }
 
+function keyOf(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
 describe('Calendar', () => {
   it('показывает текущий месяц и дни недели', () => {
     render(<Calendar selected={null} onSelect={() => {}} />)
@@ -34,17 +39,54 @@ describe('Calendar', () => {
     }
   })
 
-  it('блокирует прошедшие дни и оставляет сегодняшний доступным', () => {
-    render(<Calendar selected={null} onSelect={() => {}} />)
-    const today = new Date().getDate()
+  it('активны только дни окна записи', () => {
+    // Окно записи: [сегодня, сегодня + 13] (решение D1).
+    const today = new Date()
+    const last = new Date(today)
+    last.setDate(last.getDate() + 13)
+    render(
+      <Calendar
+        selected={null}
+        onSelect={() => {}}
+        minDate={keyOf(today)}
+        maxDate={keyOf(last)}
+      />,
+    )
+
+    const year = today.getFullYear()
+    const month = String(today.getMonth() + 1).padStart(2, '0')
     for (const button of dayButtons()) {
-      const day = Number(button.textContent)
-      if (day < today) {
-        expect(button.disabled, `день ${day} должен быть заблокирован`).toBe(true)
-      }
+      const day = String(button.textContent).padStart(2, '0')
+      const key = `${year}-${month}-${day}`
+      const inWindow = key >= keyOf(today) && key <= keyOf(last)
+      expect(button.disabled, `день ${day}: окно [${keyOf(today)}, ${keyOf(last)}]`).toBe(!inWindow)
     }
-    const todayButton = dayButtons().find((b) => Number(b.textContent) === today)
-    expect(todayButton?.disabled).toBe(false)
+  })
+
+  it('навигация ограничена окном записи', () => {
+    const today = new Date()
+    const last = new Date(today)
+    last.setDate(last.getDate() + 13)
+    render(
+      <Calendar
+        selected={null}
+        onSelect={() => {}}
+        minDate={keyOf(today)}
+        maxDate={keyOf(last)}
+      />,
+    )
+
+    // Прошлый месяц недостижим: окно начинается с сегодняшнего дня.
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Предыдущий месяц' }).disabled,
+    ).toBe(true)
+
+    // Следующий месяц достижим, только если окно затягивает в него.
+    const nextMonthStart = new Date(today.getFullYear(), today.getMonth() + 1, 1)
+    const nextReachable = keyOf(nextMonthStart) <= keyOf(last)
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Следующий месяц' }).disabled,
+    ).toBe(!nextReachable)
   })
 
   it('вызывает onSelect с ключом YYYY-MM-DD при выборе дня', () => {

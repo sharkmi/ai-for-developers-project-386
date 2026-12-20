@@ -8,8 +8,12 @@ export interface Slot {
 
 export interface Booking {
   id: number
+  // Ссылка на Тип встречи, на который оформлена бронь.
+  meetingTypeId: string
   userName: string
   userEmail: string
+  // Комментарий Гостя (необязательный).
+  comment: string
   // Момент начала брони — RFC3339 в UTC (ADR 0001).
   startAt: string
   createdAt: string
@@ -52,17 +56,26 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return (await resp.json()) as T
 }
 
-// fetchSlots запрашивает сетку слотов дня Владельца и часовой пояс Владельца.
-export function fetchSlots(date: string): Promise<{ slots: Slot[]; timeZone: string }> {
-  return request(`/api/slots?date=${encodeURIComponent(date)}`)
+// fetchSlots запрашивает сетку слотов дня Владельца для типа встречи
+// (длительность слота задаёт тип) и часовой пояс Владельца.
+export function fetchSlots(
+  date: string,
+  meetingTypeId: string,
+): Promise<{ slots: Slot[]; timeZone: string }> {
+  return request(
+    `/api/slots?date=${encodeURIComponent(date)}&id=${encodeURIComponent(meetingTypeId)}`,
+  )
 }
 
-// createBooking бронирует слот: день Владельца и момент начала RFC3339.
+// createBooking бронирует слот: день Владельца, момент начала RFC3339,
+// тип встречи, обязательные имя и email Гостя, необязательный комментарий.
 export function createBooking(body: {
   date: string
   start: string
-  name?: string
-  email?: string
+  meetingTypeId: string
+  name: string
+  email: string
+  comment?: string
 }): Promise<{ booking: Booking }> {
   return request('/api/bookings', {
     method: 'POST',
