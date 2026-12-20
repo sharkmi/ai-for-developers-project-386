@@ -151,7 +151,10 @@ func (s *Server) HandleCreateBooking(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"booking": booking})
 }
 
-// HandleUpcoming отдаёт список предстоящих броней.
+// HandleUpcoming отдаёт список предстоящих броней: все типы в одном списке,
+// отсортированном по моменту начала. Статус вычисляется при чтении:
+// прошедшая бронь — «завершена», будущая — «предстоящая»; статус не хранится
+// и не переходит вручную (ADR 0005: отмены нет, истории нет).
 // GET /api/bookings/upcoming
 func (s *Server) HandleUpcoming(w http.ResponseWriter, r *http.Request) {
 	bookings, err := s.storage.ListUpcoming()
@@ -159,8 +162,17 @@ func (s *Server) HandleUpcoming(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
 		return
 	}
+	now := s.now()
+	for i := range bookings {
+		start, err := time.Parse(time.RFC3339, bookings[i].StartAt)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
+			return
+		}
+		bookings[i].Status = domain.BookingStatusFor(start, now)
+	}
 	if bookings == nil {
-		bookings = []domain.Booking{}
+		bookings = []domain.OwnerBooking{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"bookings": bookings})
 }

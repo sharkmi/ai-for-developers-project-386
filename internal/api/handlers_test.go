@@ -83,6 +83,14 @@ func postBooking(t *testing.T, mux *http.ServeMux, body string) *httptest.Respon
 	return rec
 }
 
+func getUpcoming(t *testing.T, mux *http.ServeMux) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/bookings/upcoming", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
 func slotsPayload(t *testing.T, rec *httptest.ResponseRecorder) struct {
 	Slots    []domain.Slot `json:"slots"`
 	TimeZone string        `json:"timeZone"`
@@ -709,6 +717,125 @@ func TestHandleUpcomingEmpty(t *testing.T) {
 	// Пустой список — это массив, а не null.
 	if !strings.Contains(rec.Body.String(), `"bookings":[]`) {
 		t.Errorf("ожидался пустой массив, получен: %s", rec.Body.String())
+	}
+}
+
+// TestHandleUpcomingStatus проверяет вычисление статуса при чтении: будущая
+// бронь — «предстоящая» (upcoming), прошедшая — «завершена» (completed);
+// статус не хранится и не переходит вручную (ADR 0005: отмены нет, истории
+// нет). Момент, равный «сейчас», не считается прошедшим (IsPast).
+func TestHandleUpcomingStatus(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		now  time.Time
+		want domain.BookingStatus
+	}{
+		{
+			name: "начало в будущем",
+			now:  time.Date(2026, 3, 27, 12, 0, 0, 0, time.UTC),
+			want: domain.BookingStatusUpcoming,
+		},
+		{
+			name: "начало равно сейчас",
+			now:  time.Date(2026, 3, 28, 6, 0, 0, 0, time.UTC),
+			want: domain.BookingStatusUpcoming,
+		},
+		{
+			name: "начало в прошлом",
+			now:  time.Date(2026, 3, 28, 6, 0, 1, 0, time.UTC),
+			want: domain.BookingStatusCompleted,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			server, mux := newTestServer(t)
+			createMeetingType(t, mux, "intro", 30)
+			// Бронь на 09:00 MSK (06:00Z) 28 марта — будущая при тестовом «сейчас».
+			rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+			}
+			// Часы сдвигаются после создания брони: статус вычисляется при чтении.
+			server.now = func() time.Time { return tt.now }
+
+			rec = getUpcoming(t, mux)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("ожидался 200, получен %d: %s", rec.Code, rec.Body.String())
+			}
+			var payload struct {
+				Bookings []domain.OwnerBooking `json:"bookings"`
+			}
+			decode(t, rec, &payload)
+			if len(payload.Bookings) != 1 {
+				t.Fatalf("ожидалась 1 бронь, получено %d", len(payload.Bookings))
+			}
+			if payload.Bookings[0].Status != tt.want {
+				t.Errorf("ожидался статус %q, получен %q", tt.want, payload.Bookings[0].Status)
+			}
+		})
+	}
+}
+
+// TestHandleUpcomingAllTypes проверяет состав списка: брони всех типов
+// показаны в одном списке, отсортированном по моменту начала; каждая бронь
+// содержит тип встречи и данные Гостя.
+func TestHandleUpcomingAllTypes(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
+	createMeetingType(t, mux, "deep", 60)
+
+	// Брони создаются в порядке, отличном от хронологического: сначала слот
+	// 10:00 MSK (тип deep), затем 09:00 MSK (тип intro).
+	bodies := []string{
+		`{"date":"2026-03-28","start":"2026-03-28T07:00:00Z","meetingTypeId":"deep","name":"Анна","email":"anna@example.com","comment":"Техническое собеседование"}`,
+		`{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`,
+	}
+	for _, body := range bodies {
+		rec := postBooking(t, mux, body)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	rec := getUpcoming(t, mux)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ожидался 200, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		Bookings []domain.OwnerBooking `json:"bookings"`
+	}
+	decode(t, rec, &payload)
+	if len(payload.Bookings) != 2 {
+		t.Fatalf("ожидалось 2 брони, получено %d", len(payload.Bookings))
+	}
+	// Сортировка по моменту начала: intro 09:00 MSK раньше deep 10:00 MSK.
+	first, second := payload.Bookings[0], payload.Bookings[1]
+	if first.StartAt != "2026-03-28T06:00:00Z" || first.MeetingTypeID != "intro" {
+		t.Errorf("первая бронь неверна: %+v", first)
+	}
+	if second.StartAt != "2026-03-28T07:00:00Z" || second.MeetingTypeID != "deep" {
+		t.Errorf("вторая бронь неверна: %+v", second)
+	}
+	// У каждой брони есть тип встречи и данные Гостя.
+	if first.MeetingType.Title != "Тип intro" || first.MeetingType.DurationMinutes != 30 {
+		t.Errorf("тип intro неверен: %+v", first.MeetingType)
+	}
+	if first.UserName != "Иван" || first.UserEmail != "ivan@example.com" {
+		t.Errorf("данные Гостя неверны: %+v", first)
+	}
+	if second.MeetingType.Title != "Тип deep" || second.MeetingType.DurationMinutes != 60 {
+		t.Errorf("тип deep неверен: %+v", second.MeetingType)
+	}
+	if second.Comment != "Техническое собеседование" {
+		t.Errorf("комментарий неверен: %q", second.Comment)
 	}
 }
 
