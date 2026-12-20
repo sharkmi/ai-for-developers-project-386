@@ -1,8 +1,5 @@
 import { useState } from 'react'
 
-// TODAY — сегодняшний день для начального месяца календаря.
-const TODAY = new Date()
-
 const WEEKDAYS = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
 const MONTHS = [
   'январь',
@@ -43,9 +40,11 @@ interface Props {
 }
 
 export default function Calendar({ selected, onSelect, minDate, maxDate }: Props) {
-  const [view, setView] = useState({
-    year: TODAY.getFullYear(),
-    month: TODAY.getMonth(),
+  // Начальный месяц — текущий месяц Гостя; вычисляется при рендере, а не
+  // при загрузке модуля, чтобы календарь открывался на актуальный месяц.
+  const [view, setView] = useState(() => {
+    const today = new Date()
+    return { year: today.getFullYear(), month: today.getMonth() }
   })
 
   // Понедельник — первый день недели.

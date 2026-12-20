@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Booking from './Booking'
 
 // Слоты — моменты RFC3339 в UTC; в зафиксированном поясе тестов
@@ -60,6 +60,16 @@ async function reachBookingForm() {
 }
 
 describe('Booking', () => {
+  beforeEach(() => {
+    // «Сейчас» фиксировано раньше тестовых слотов (2026-03-28): прошедшие
+    // слоты в UI недоступны (спека #12, история 11), а календарь открыт
+    // на март 2026. Фейкается только Date — таймеры RTL остаются настоящими.
+    vi.useFakeTimers({ now: new Date('2026-03-27T12:00:00Z').getTime(), toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('показывает выбор типа встречи', async () => {
     mockApi()
     render(<Booking />)
@@ -129,6 +139,26 @@ describe('Booking', () => {
       .getAllByRole<HTMLButtonElement>('button', { name: /^\d{1,2}$/ })
       .find((button) => Number(button.textContent) === today)
     expect(todayButton?.disabled).toBe(false)
+  })
+
+  it('прошедший слот сегодняшнего дня недоступен, будущий — доступен', async () => {
+    mockApi()
+    // «Сейчас» — 09:15 дня тестовых слотов (пояс тестов America/New_York):
+    // слот 09:00 уже начался, слот 09:30 ещё в будущем.
+    vi.setSystemTime(new Date('2026-03-28T13:15:00Z'))
+    render(<Booking />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Выбрать' }))
+    fireEvent.click(enabledDayButton())
+    expect(await screen.findByText('09:00 — 09:30')).toBeDefined()
+
+    const past = screen.getByRole<HTMLButtonElement>('button', { name: /^09:00/ })
+    expect(past.disabled).toBe(true)
+    expect(screen.getByText('Прошёл')).toBeDefined()
+
+    const future = screen.getByRole<HTMLButtonElement>('button', { name: /^09:30/ })
+    expect(future.disabled).toBe(false)
+    expect(screen.getByText('Свободно')).toBeDefined()
   })
 
   it('имя и email обязательны, комментарий необязателен', async () => {

@@ -343,7 +343,8 @@ h2 {
   background: #eef2ff;
 }
 
-.slot.taken {
+.slot.taken,
+.slot.past {
   color: #9ca3af;
   cursor: default;
   background: #f9fafb;
@@ -354,7 +355,8 @@ h2 {
   color: #16a34a;
 }
 
-.slot.taken .slot-status {
+.slot.taken .slot-status,
+.slot.past .slot-status {
   color: #9ca3af;
 }
 

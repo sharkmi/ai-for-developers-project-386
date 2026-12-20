@@ -7,24 +7,10 @@ import {
   type MeetingType,
   type Slot,
 } from '../api'
+import BookingSummary from '../components/BookingSummary'
 import Calendar from '../components/Calendar'
 import SlotList from '../components/SlotList'
-import { formatTime, guestTimeZone } from '../time'
-
-const MONTHS = [
-  'января',
-  'февраля',
-  'марта',
-  'апреля',
-  'мая',
-  'июня',
-  'июля',
-  'августа',
-  'сентября',
-  'октября',
-  'ноября',
-  'декабря',
-]
+import { formatDate, formatTime, guestTimeZone, weekdayName } from '../time'
 
 // BOOKING_WINDOW_DAYS — окно записи: 14 календарных дней, начиная с
 // сегодняшнего (решение D1). Сервер проверяет окно в поясе Владельца
@@ -32,18 +18,6 @@ const MONTHS = [
 const BOOKING_WINDOW_DAYS = 14
 
 type Phase = 'type' | 'choose' | 'form' | 'done'
-
-function formatDate(date: string): string {
-  const [year, month, day] = date.split('-').map(Number)
-  if (!year || !month || !day) return date
-  return `${day} ${MONTHS[month - 1]} ${year} г.`
-}
-
-function weekdayName(date: string): string {
-  const weekday = new Date(`${date}T00:00:00`).getDay()
-  const names = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота']
-  return names[weekday]
-}
 
 // dateKey — ключ дня YYYY-MM-DD в локальном поясе.
 function dateKey(date: Date): string {
@@ -210,52 +184,12 @@ export default function Booking() {
           {phase === 'done' && selectedType && selectedDate && selectedStart ? (
             <div className="phase">
               <h2>Бронь подтверждена. До встречи!</h2>
-              <dl className="summary">
-                <div>
-                  <dt>Тип встречи</dt>
-                  <dd>{selectedType.title}</dd>
-                </div>
-                <div>
-                  <dt>Выбранная дата</dt>
-                  <dd>
-                    {formatDate(selectedDate)},<br />
-                    {weekdayName(selectedDate)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Выбранное время</dt>
-                  <dd>{formatTime(selectedStart)}</dd>
-                </div>
-                <div>
-                  <dt>Длительность</dt>
-                  <dd>{selectedType.durationMinutes} мин</dd>
-                </div>
-              </dl>
+              <BookingSummary meetingType={selectedType} date={selectedDate} start={selectedStart} />
             </div>
           ) : phase === 'form' && selectedType && selectedDate && selectedStart ? (
             <div className="phase">
               <h2>Данные для брони</h2>
-              <dl className="summary">
-                <div>
-                  <dt>Тип встречи</dt>
-                  <dd>{selectedType.title}</dd>
-                </div>
-                <div>
-                  <dt>Выбранная дата</dt>
-                  <dd>
-                    {formatDate(selectedDate)},<br />
-                    {weekdayName(selectedDate)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Выбранное время</dt>
-                  <dd>{formatTime(selectedStart)}</dd>
-                </div>
-                <div>
-                  <dt>Длительность</dt>
-                  <dd>{selectedType.durationMinutes} мин</dd>
-                </div>
-              </dl>
+              <BookingSummary meetingType={selectedType} date={selectedDate} start={selectedStart} />
               <form className="owner-form" onSubmit={handleSubmit}>
                 <div className="field">
                   <label htmlFor="booking-name">Имя</label>

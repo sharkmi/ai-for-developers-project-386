@@ -1,5 +1,5 @@
 import type { Slot } from '../api'
-import { formatTime } from '../time'
+import { formatTime, isPast } from '../time'
 
 interface Props {
   slots: Slot[] | null
@@ -16,7 +16,14 @@ export default function SlotList({ slots, loading, selected, onSelect }: Props) 
   return (
     <ul className="slots">
       {slots.map((slot) => {
-        const available = slot.status === 'available'
+        const taken = slot.status === 'taken'
+        // Прошедший слот — слот свободного статуса, начавшийся раньше
+        // текущего момента Гостя (пояс браузера). Сервер остаётся
+        // авторитетным: он отклоняет бронь прошедшего слота (400,
+        // domain.ErrPastSlot); проверка в UI — только удобство
+        // (спека #12, история 11).
+        const past = !taken && isPast(slot.start)
+        const available = !taken && !past
         return (
           <li key={slot.start}>
             <button
@@ -25,7 +32,7 @@ export default function SlotList({ slots, loading, selected, onSelect }: Props) 
               className={[
                 'slot',
                 selected === slot.start ? 'selected' : '',
-                available ? '' : 'taken',
+                taken ? 'taken' : past ? 'past' : '',
               ].join(' ')}
               onClick={() => onSelect(slot.start)}
             >
@@ -33,7 +40,7 @@ export default function SlotList({ slots, loading, selected, onSelect }: Props) 
                 {formatTime(slot.start)} — {formatTime(slot.end)}
               </span>
               <span className="slot-status">
-                {available ? 'Свободно' : 'Занято'}
+                {taken ? 'Занято' : past ? 'Прошёл' : 'Свободно'}
               </span>
             </button>
           </li>
