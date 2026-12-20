@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -23,15 +23,14 @@ type MockResponse = { ok: boolean; status: number; json: () => Promise<unknown> 
 
 // Заглушка API: список типов встреч (публичная ссылка разбирается по нему).
 function mockMeetingTypesApi() {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (url: string) => {
-      if (url === '/api/meeting-types') {
-        return { ok: true, status: 200, json: async () => ({ meetingTypes }) }
-      }
-      throw new Error(`неожиданный запрос: ${url}`)
-    }),
-  )
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url === '/api/meeting-types') {
+      return { ok: true, status: 200, json: async () => ({ meetingTypes }) }
+    }
+    throw new Error(`неожиданный запрос: ${url}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
 }
 
 // Путь читается из window.location.pathname при монтировании приложения.
@@ -66,14 +65,15 @@ describe('App', () => {
 
   it('неизвестный slug ведёт на главную страницу', async () => {
     stubPathname('/unknown')
-    mockMeetingTypesApi()
+    const fetchMock = mockMeetingTypesApi()
     render(<App />)
     expect(
       screen.getByRole('heading', { level: 1, name: 'Календарь звонков' }),
     ).toBeDefined()
-    // Даём разбору ссылки завершиться: после ответа API остаёмся на главной.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
+    // Даём разбору ссылки завершиться: дожидаемся отправки запроса типов
+    // встреч и его ответа, после чего остаёмся на главной.
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith('/api/meeting-types', expect.anything())
     })
     expect(
       screen.queryByRole('heading', { level: 1, name: 'Запись на звонок' }),
@@ -178,26 +178,7 @@ describe('App', () => {
   })
 
   it('открывает публичный список типов встреч', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => ({
-        ok: true,
-        status: 200,
-        json: async () =>
-          url === '/api/meeting-types'
-            ? {
-                meetingTypes: [
-                  {
-                    id: 'intro',
-                    title: 'Знакомство',
-                    description: 'Первый звонок',
-                    durationMinutes: 30,
-                  },
-                ],
-              }
-            : { bookings: [] },
-      })),
-    )
+    mockMeetingTypesApi()
     render(<App />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Типы встреч' }))
