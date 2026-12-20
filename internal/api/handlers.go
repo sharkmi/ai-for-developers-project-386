@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -12,13 +13,18 @@ import (
 
 // Server — HTTP-обработчики API бронирования.
 type Server struct {
-	storage *storage.Storage
-	now     func() time.Time
+	storage  *storage.Storage
+	now      func() time.Time
+	ownerLoc *time.Location // часовой пояс Владельца; в тестах подменяется
 }
 
 // NewServer создаёт сервер с хранилищем броней.
-func NewServer(s *storage.Storage) *Server {
-	return &Server{storage: s, now: time.Now}
+func NewServer(s *storage.Storage) (*Server, error) {
+	loc, err := domain.OwnerLocation()
+	if err != nil {
+		return nil, fmt.Errorf("не удалось создать сервер: %w", err)
+	}
+	return &Server{storage: s, now: time.Now, ownerLoc: loc}, nil
 }
 
 // RegisterRoutes регистрирует маршруты API в mux.
@@ -29,6 +35,8 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 }
 
 // HandleSlots отдаёт сетку слотов на день с актуальными статусами.
+// Дата — день Владельца; слоты — моменты RFC3339 в UTC, ответ подписывает
+// часовой пояс Владельца (конвертацию в пояс Гостя делает фронтенд).
 // GET /api/slots?date=2026-03-28
 func (s *Server) HandleSlots(w http.ResponseWriter, r *http.Request) {
 	date := r.URL.Query().Get("date")
@@ -37,20 +45,23 @@ func (s *Server) HandleSlots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	taken, err := s.storage.TakenTimes(date)
+	taken, err := s.storage.TakenTimes(date, s.ownerLoc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
 		return
 	}
 
-	slots, err := domain.GenerateSlots(date)
+	slots, err := domain.GenerateSlots(date, s.ownerLoc)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	domain.MarkTaken(slots, taken)
 
-	writeJSON(w, http.StatusOK, map[string]any{"slots": slots})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"slots":    slots,
+		"timeZone": domain.OwnerTimeZone,
+	})
 }
 
 type bookingError struct {
@@ -58,7 +69,8 @@ type bookingError struct {
 }
 
 // HandleCreateBooking создаёт бронь на слот.
-// POST /api/bookings {"date":"2026-03-28","time":"09:00","name":"...","email":"..."}
+// POST /api/bookings {"date":"2026-03-28","start":"2026-03-28T06:00:00Z","name":"...","email":"..."}
+// Дата — день Владельца, start — момент начала слота в RFC3339.
 // Имя и email необязательны: без них создаётся демо-пользователь.
 func (s *Server) HandleCreateBooking(w http.ResponseWriter, r *http.Request) {
 	var req domain.BookingRequest
@@ -71,14 +83,20 @@ func (s *Server) HandleCreateBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	start, err := domain.BookingStart(req.Date, req.Start, s.ownerLoc)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	now := s.now()
-	if domain.IsPast(req.Date, req.Time, now) {
+	if domain.IsPast(start, now) {
 		writeError(w, http.StatusBadRequest, domain.ErrPastSlot.Error())
 		return
 	}
 
 	req = req.Normalize(now)
-	booking, err := s.storage.Create(req, now)
+	booking, err := s.storage.Create(req, start, now)
 	if err != nil {
 		if errors.Is(err, domain.ErrSlotTaken) {
 			writeError(w, http.StatusConflict, err.Error())
@@ -91,7 +109,7 @@ func (s *Server) HandleCreateBooking(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"booking": booking})
 }
 
-// HandleUpcoming отдаёт список предстоящих событий.
+// HandleUpcoming отдаёт список предстоящих броней.
 // GET /api/bookings/upcoming
 func (s *Server) HandleUpcoming(w http.ResponseWriter, r *http.Request) {
 	bookings, err := s.storage.ListUpcoming()

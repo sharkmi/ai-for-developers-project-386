@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // встроенная база tz: пояс Владельца грузится и без системного zoneinfo
 
 	"github.com/sharkmi/ai-for-developers-project-386/internal/api"
 	"github.com/sharkmi/ai-for-developers-project-386/internal/storage"
@@ -31,8 +32,14 @@ func main() {
 	}
 	defer func() { _ = store.Close() }()
 
+	server, err := api.NewServer(store)
+	if err != nil {
+		logger.Error("не удалось создать сервер", "error", err)
+		os.Exit(1)
+	}
+
 	mux := http.NewServeMux()
-	api.NewServer(store).RegisterRoutes(mux)
+	server.RegisterRoutes(mux)
 	mux.Handle("/", web.NewStaticHandler(web.Dist()))
 
 	srv := &http.Server{

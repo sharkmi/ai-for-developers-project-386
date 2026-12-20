@@ -16,44 +16,29 @@ var (
 	ErrInvalidBooking = errors.New("неверные данные брони")
 )
 
-// Booking — запись на звонок: пользователь, слот и время создания.
+// Booking — запись Гостя на звонок: момент начала (RFC3339 в UTC),
+// данные Гостя и момент создания.
 type Booking struct {
 	ID        int64  `json:"id"`
 	UserName  string `json:"userName"`
 	UserEmail string `json:"userEmail"`
-	Date      string `json:"date"`
-	Time      string `json:"time"`
+	StartAt   string `json:"startAt"`
 	CreatedAt string `json:"createdAt"`
 }
 
-// SlotKey — ключ слота для поиска пересечений.
-func SlotKey(date, t string) string {
-	return date + " " + t
-}
-
-// SlotLabel — человекочитаемый адрес слота, как в списке событий.
-func SlotLabel(date, t string) string {
-	return date + "-" + t
-}
-
-// BookingRequest — данные брони из запроса; имя и email могут быть пустыми.
+// BookingRequest — данные брони из запроса: день Владельца и момент начала
+// слота в RFC3339; имя и email могут быть пустыми.
 type BookingRequest struct {
 	Date  string `json:"date"`
-	Time  string `json:"time"`
+	Start string `json:"start"`
 	Name  string `json:"name"`
 	Email string `json:"email"`
 }
 
-// Validate проверяет формат запроса на бронирование.
+// Validate проверяет формат запроса на бронирование: дату и email.
 func (r BookingRequest) Validate() error {
 	if err := ValidateDate(r.Date); err != nil {
 		return err
-	}
-	if err := ValidateTime(r.Time); err != nil {
-		return err
-	}
-	if !IsKnownSlot(r.Time) {
-		return fmt.Errorf("%w: %s", ErrUnknownSlot, r.Time)
 	}
 	if r.Email != "" {
 		addr, err := mail.ParseAddress(r.Email)
@@ -62,6 +47,31 @@ func (r BookingRequest) Validate() error {
 		}
 	}
 	return nil
+}
+
+// BookingStart разбирает момент начала брони (RFC3339) и проверяет, что он
+// входит в сетку слотов дня Владельца: рабочие часы 09:00–18:00 в поясе
+// Владельца, шаг 30 минут, слот целиком помещается в рабочие часы.
+// Момент возвращается в UTC; один и тот же момент в разных зонах даёт
+// одно значение (исследование #3).
+func BookingStart(date, start string, loc *time.Location) (time.Time, error) {
+	moment, err := time.Parse(time.RFC3339, start)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: момент начала %q должен быть в формате RFC3339", ErrInvalidBooking, start)
+	}
+	winStart, winEnd, err := WindowForDay(date, loc)
+	if err != nil {
+		return time.Time{}, err
+	}
+	slotDuration := time.Duration(SlotMinutes) * time.Minute
+	// Момент — внутри полуоткрытого интервала рабочих часов, кратен шагу
+	// от начала окна, и слот целиком помещается в рабочие часы.
+	if moment.Before(winStart) || !moment.Before(winEnd) ||
+		moment.Sub(winStart)%slotDuration != 0 ||
+		moment.Add(slotDuration).After(winEnd) {
+		return time.Time{}, fmt.Errorf("%w: %s", ErrUnknownSlot, start)
+	}
+	return moment.UTC(), nil
 }
 
 // GenerateDemoUser создаёт демо-пользователя на основе текущего времени.
@@ -95,11 +105,8 @@ func (r BookingRequest) Normalize(now time.Time) BookingRequest {
 	return r
 }
 
-// IsPast проверяет, что слот уже начался.
-func IsPast(date, t string, now time.Time) bool {
-	start, err := SlotDateTime(date, t)
-	if err != nil {
-		return true
-	}
+// IsPast проверяет, что момент начала брони уже прошёл: сравнение инстантов,
+// момент, равный «сейчас», не прошедший.
+func IsPast(start, now time.Time) bool {
 	return start.Before(now)
 }

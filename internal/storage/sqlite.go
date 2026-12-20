@@ -16,15 +16,15 @@ type Storage struct {
 	db *sql.DB
 }
 
+// Момент начала брони хранится в UTC (ADR 0001); UNIQUE по нормализованному
+// моменту делает двойную бронь одного и того же времени невозможной.
 const schema = `
 CREATE TABLE IF NOT EXISTS bookings (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
 	user_name  TEXT NOT NULL,
 	user_email TEXT NOT NULL,
-	slot_date  TEXT NOT NULL,
-	slot_time  TEXT NOT NULL,
-	created_at TEXT NOT NULL,
-	UNIQUE (slot_date, slot_time)
+	start_at   TEXT NOT NULL UNIQUE,
+	created_at TEXT NOT NULL
 );
 `
 
@@ -48,9 +48,18 @@ func (s *Storage) Close() error {
 	return s.db.Close()
 }
 
-// TakenTimes возвращает множество времён занятых слотов в день date.
-func (s *Storage) TakenTimes(date string) (map[string]bool, error) {
-	rows, err := s.db.Query(`SELECT slot_time FROM bookings WHERE slot_date = ?`, date)
+// TakenTimes возвращает множество моментов начала занятых слотов (RFC3339 в UTC)
+// для дня date в поясе Владельца loc: день Владельца — полуоткрытый интервал
+// рабочих часов [09:00, 18:00), выведенный в UTC.
+func (s *Storage) TakenTimes(date string, loc *time.Location) (map[string]bool, error) {
+	winStart, winEnd, err := domain.WindowForDay(date, loc)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(
+		`SELECT start_at FROM bookings WHERE start_at >= ? AND start_at < ?`,
+		winStart.Format(time.RFC3339), winEnd.Format(time.RFC3339),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось получить занятые слоты: %w", err)
 	}
@@ -58,11 +67,11 @@ func (s *Storage) TakenTimes(date string) (map[string]bool, error) {
 
 	taken := map[string]bool{}
 	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err != nil {
+		var startAt string
+		if err := rows.Scan(&startAt); err != nil {
 			return nil, fmt.Errorf("не удалось прочитать слот: %w", err)
 		}
-		taken[t] = true
+		taken[startAt] = true
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("ошибка выборки слотов: %w", err)
@@ -70,14 +79,16 @@ func (s *Storage) TakenTimes(date string) (map[string]bool, error) {
 	return taken, nil
 }
 
-// Create сохраняет бронь. Занятый слот отклоняется уникальным индексом,
-// поэтому гонка при одновременных запросах невозможна.
-func (s *Storage) Create(req domain.BookingRequest, now time.Time) (domain.Booking, error) {
+// Create сохраняет бронь: момент начала хранится в UTC (ADR 0001).
+// Занятый слот отклоняется уникальным индексом, поэтому гонка при
+// одновременных запросах невозможна.
+func (s *Storage) Create(req domain.BookingRequest, start time.Time, now time.Time) (domain.Booking, error) {
+	startAt := start.UTC().Format(time.RFC3339)
 	createdAt := now.UTC().Format(time.RFC3339)
 	res, err := s.db.Exec(
-		`INSERT INTO bookings (user_name, user_email, slot_date, slot_time, created_at)
-		 VALUES (?, ?, ?, ?, ?)`,
-		req.Name, req.Email, req.Date, req.Time, createdAt,
+		`INSERT INTO bookings (user_name, user_email, start_at, created_at)
+		 VALUES (?, ?, ?, ?)`,
+		req.Name, req.Email, startAt, createdAt,
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -94,18 +105,17 @@ func (s *Storage) Create(req domain.BookingRequest, now time.Time) (domain.Booki
 		ID:        id,
 		UserName:  req.Name,
 		UserEmail: req.Email,
-		Date:      req.Date,
-		Time:      req.Time,
+		StartAt:   startAt,
 		CreatedAt: createdAt,
 	}, nil
 }
 
-// ListUpcoming возвращает все брони, отсортированные по дню и времени начала.
+// ListUpcoming возвращает все брони, отсортированные по моменту начала.
 func (s *Storage) ListUpcoming() ([]domain.Booking, error) {
 	rows, err := s.db.Query(
-		`SELECT id, user_name, user_email, slot_date, slot_time, created_at
+		`SELECT id, user_name, user_email, start_at, created_at
 		 FROM bookings
-		 ORDER BY slot_date, slot_time`,
+		 ORDER BY start_at`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось получить список броней: %w", err)
@@ -115,7 +125,7 @@ func (s *Storage) ListUpcoming() ([]domain.Booking, error) {
 	var bookings []domain.Booking
 	for rows.Next() {
 		var b domain.Booking
-		if err := rows.Scan(&b.ID, &b.UserName, &b.UserEmail, &b.Date, &b.Time, &b.CreatedAt); err != nil {
+		if err := rows.Scan(&b.ID, &b.UserName, &b.UserEmail, &b.StartAt, &b.CreatedAt); err != nil {
 			return nil, fmt.Errorf("не удалось прочитать бронь: %w", err)
 		}
 		bookings = append(bookings, b)

@@ -13,8 +13,6 @@ import (
 	"github.com/sharkmi/ai-for-developers-project-386/internal/storage"
 )
 
-const testNow = "2026-03-27 12:00:00"
-
 func newTestServer(t *testing.T) (*Server, *http.ServeMux) {
 	t.Helper()
 	s, err := storage.Open(":memory:")
@@ -23,13 +21,12 @@ func newTestServer(t *testing.T) (*Server, *http.ServeMux) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 
-	server := NewServer(s)
-	// Время тестов задаётся в локальной зоне, как и слоты.
-	now, err := time.ParseInLocation("2006-01-02 15:04:05", testNow, time.Local)
+	server, err := NewServer(s)
 	if err != nil {
-		t.Fatalf("неверное тестовое время: %v", err)
+		t.Fatalf("не удалось создать сервер: %v", err)
 	}
-	server.now = func() time.Time { return now }
+	// Фиксированное «сейчас» тестов: 2026-03-27T12:00:00Z.
+	server.now = func() time.Time { return time.Date(2026, 3, 27, 12, 0, 0, 0, time.UTC) }
 
 	mux := http.NewServeMux()
 	server.RegisterRoutes(mux)
@@ -56,27 +53,63 @@ func assertInternalError(t *testing.T, rec *httptest.ResponseRecorder) {
 	}
 }
 
+func getSlots(t *testing.T, mux *http.ServeMux, date string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/slots?date="+date, nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func postBooking(t *testing.T, mux *http.ServeMux, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func slotsPayload(t *testing.T, rec *httptest.ResponseRecorder) struct {
+	Slots    []domain.Slot `json:"slots"`
+	TimeZone string        `json:"timeZone"`
+} {
+	t.Helper()
+	var payload struct {
+		Slots    []domain.Slot `json:"slots"`
+		TimeZone string        `json:"timeZone"`
+	}
+	decode(t, rec, &payload)
+	return payload
+}
+
 func TestHandleSlots(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/slots?date=2026-03-28", nil)
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
+	rec := getSlots(t, mux, "2026-03-28")
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("ожидался 200, получен %d: %s", rec.Code, rec.Body.String())
 	}
 
-	var payload struct {
-		Slots []domain.Slot `json:"slots"`
-	}
-	decode(t, rec, &payload)
+	payload := slotsPayload(t, rec)
 	if len(payload.Slots) != 18 {
 		t.Fatalf("ожидалось 18 слотов, получено %d", len(payload.Slots))
 	}
+	// Слоты — моменты RFC3339 в UTC: 09:00–18:00 MSK (UTC+3).
+	if payload.Slots[0].Start != "2026-03-28T06:00:00Z" {
+		t.Errorf("первый слот: ожидался 06:00Z, получен %s", payload.Slots[0].Start)
+	}
+	last := payload.Slots[len(payload.Slots)-1]
+	if last.Start != "2026-03-28T14:30:00Z" || last.End != "2026-03-28T15:00:00Z" {
+		t.Errorf("последний слот: ожидался 14:30Z–15:00Z, получен %s–%s", last.Start, last.End)
+	}
 	if payload.Slots[0].Status != domain.SlotAvailable {
 		t.Errorf("первый слот должен быть свободен: %+v", payload.Slots[0])
+	}
+	// Ответ подписывает часовой пояс Владельца.
+	if payload.TimeZone != domain.OwnerTimeZone {
+		t.Errorf("ожидался часовой пояс Владельца %q, получен %q", domain.OwnerTimeZone, payload.TimeZone)
 	}
 }
 
@@ -84,7 +117,18 @@ func TestHandleSlotsBadDate(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/slots?date=abc", nil)
+	rec := getSlots(t, mux, "abc")
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("ожидался 400, получен %d", rec.Code)
+	}
+}
+
+func TestHandleSlotsMissingDate(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/slots", nil)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -93,15 +137,99 @@ func TestHandleSlotsBadDate(t *testing.T) {
 	}
 }
 
+// TestHandleSlotsTaken проверяет, что бронь помечает соответствующий слот
+// занятым: момент брони и начало слота сравниваются в UTC.
+func TestHandleSlotsTaken(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	// Бронь на 09:00 MSK — 06:00Z.
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	payload := slotsPayload(t, getSlots(t, mux, "2026-03-28"))
+	if payload.Slots[0].Status != domain.SlotTaken {
+		t.Errorf("слот 09:00 MSK должен быть занят: %+v", payload.Slots[0])
+	}
+	if payload.Slots[1].Status != domain.SlotAvailable {
+		t.Errorf("слот 09:30 MSK должен быть свободен: %+v", payload.Slots[1])
+	}
+}
+
+// TestHandleSlotsDST проверяет вывод исследования #3 через HTTP-шов:
+// в дни переходов DST рабочая сетка 09:00–18:00 не сдвигается,
+// меняется только UTC-отображение. Часовой пояс Владельца подменяется,
+// как и фиксированное «сейчас».
+func TestHandleSlotsDST(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		date       string
+		firstStart string // 09:00 местного времени в UTC
+		lastStart  string // 17:30 местного времени в UTC
+		lastEnd    string // 18:00 местного времени в UTC
+	}{
+		{
+			name:       "день весеннего перехода (23 часа)",
+			date:       "2026-03-08",
+			firstStart: "2026-03-08T13:00:00Z",
+			lastStart:  "2026-03-08T21:30:00Z",
+			lastEnd:    "2026-03-08T22:00:00Z",
+		},
+		{
+			name:       "день осеннего перехода (25 часов)",
+			date:       "2026-11-01",
+			firstStart: "2026-11-01T14:00:00Z",
+			lastStart:  "2026-11-01T22:30:00Z",
+			lastEnd:    "2026-11-01T23:00:00Z",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			server, mux := newTestServer(t)
+			ny, err := time.LoadLocation("America/New_York")
+			if err != nil {
+				t.Fatalf("не удалось загрузить часовой пояс America/New_York: %v", err)
+			}
+			server.ownerLoc = ny
+
+			payload := slotsPayload(t, getSlots(t, mux, tt.date))
+			if len(payload.Slots) != 18 {
+				t.Fatalf("ожидалось 18 слотов, получено %d", len(payload.Slots))
+			}
+			if payload.Slots[0].Start != tt.firstStart {
+				t.Errorf("первый слот: ожидался %s, получен %s", tt.firstStart, payload.Slots[0].Start)
+			}
+			last := payload.Slots[len(payload.Slots)-1]
+			if last.Start != tt.lastStart || last.End != tt.lastEnd {
+				t.Errorf("последний слот: ожидался %s–%s, получен %s–%s",
+					tt.lastStart, tt.lastEnd, last.Start, last.End)
+			}
+
+			// Локальная сетка не сдвинулась: первый слот стартует в 09:00 местного времени.
+			first, err := time.Parse(time.RFC3339, payload.Slots[0].Start)
+			if err != nil {
+				t.Fatalf("не удалось разобрать время слота: %v", err)
+			}
+			if first.In(ny).Hour() != domain.DayStartHour {
+				t.Errorf("первый слот начинается не в %d:00 местного времени: %s",
+					domain.DayStartHour, first.In(ny))
+			}
+		})
+	}
+}
+
 func TestHandleCreateBooking(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
 
-	body := `{"date":"2026-03-28","time":"09:00"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-
+	// Без имени и email создаётся демо-пользователь.
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
 	}
@@ -113,8 +241,22 @@ func TestHandleCreateBooking(t *testing.T) {
 	if payload.Booking.UserName == "" {
 		t.Error("ожидалось имя демо-пользователя")
 	}
-	if payload.Booking.Time != "09:00" {
-		t.Errorf("неверное время брони: %s", payload.Booking.Time)
+	// Момент брони — RFC3339 в UTC.
+	if payload.Booking.StartAt != "2026-03-28T06:00:00Z" {
+		t.Errorf("ожидался момент начала 06:00Z, получен %s", payload.Booking.StartAt)
+	}
+
+	// Бронь с именем и email — поля возвращаются как переданы.
+	rec = postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T07:00:00Z","name":"Иван","email":"ivan@example.com"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+	}
+	decode(t, rec, &payload)
+	if payload.Booking.UserName != "Иван" || payload.Booking.UserEmail != "ivan@example.com" {
+		t.Errorf("данные брони возвращены неверно: %+v", payload.Booking)
+	}
+	if payload.Booking.StartAt != "2026-03-28T07:00:00Z" {
+		t.Errorf("ожидался момент начала 07:00Z, получен %s", payload.Booking.StartAt)
 	}
 }
 
@@ -122,14 +264,38 @@ func TestHandleCreateBookingConflict(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
 
-	body := `{"date":"2026-03-28","time":"09:00"}`
+	body := `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z"}`
 	for i, wantStatus := range []int{http.StatusCreated, http.StatusConflict} {
-		req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
+		rec := postBooking(t, mux, body)
 		if rec.Code != wantStatus {
 			t.Fatalf("бронь #%d: ожидался %d, получен %d: %s", i+1, wantStatus, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// TestHandleCreateBookingSameMomentDifferentZone проверяет вывод исследования #3:
+// один момент, переданный в разных зонах, коллидирует — момент нормализуется в UTC.
+func TestHandleCreateBookingSameMomentDifferentZone(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	// 09:00 MSK в записи со смещением.
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T09:00:00+03:00"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Booking domain.Booking `json:"booking"`
+	}
+	decode(t, rec, &payload)
+	if payload.Booking.StartAt != "2026-03-28T06:00:00Z" {
+		t.Errorf("момент не нормализован в UTC: %s", payload.Booking.StartAt)
+	}
+
+	// Тот же момент в виде «Z» — конфликт.
+	rec = postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z"}`)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("ожидался 409, получен %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -137,14 +303,16 @@ func TestHandleCreateBookingPastSlot(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
 
-	// Тестовое «сейчас» — 27.03.2026 12:00, слот 09:00 того же дня уже прошёл.
-	body := `{"date":"2026-03-27","time":"09:00"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-
+	// Тестовое «сейчас» — 2026-03-27T12:00:00Z; слот 09:00 MSK (06:00Z) уже прошёл.
+	rec := postBooking(t, mux, `{"date":"2026-03-27","start":"2026-03-27T06:00:00Z"}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Слот того же дня позже «сейчас» — 15:30 MSK (12:30Z) — доступен.
+	rec = postBooking(t, mux, `{"date":"2026-03-27","start":"2026-03-27T12:30:00Z"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -152,12 +320,127 @@ func TestHandleCreateBookingInvalidJSON(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString("{"))
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
+	rec := postBooking(t, mux, `{`)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("ожидался 400, получен %d", rec.Code)
+	}
+}
+
+// TestHandleCreateBookingValidation проверяет формат запроса на бронирование.
+func TestHandleCreateBookingValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"битая дата", `{"date":"28.03.2026","start":"2026-03-28T06:00:00Z"}`},
+		{"дата отсутствует", `{"start":"2026-03-28T06:00:00Z"}`},
+		{"битый момент", `{"date":"2026-03-28","start":"nine"}`},
+		{"момент без зоны", `{"date":"2026-03-28","start":"2026-03-28T06:00:00"}`},
+		{"плохой email", `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","email":"not-an-email"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, mux := newTestServer(t)
+
+			rec := postBooking(t, mux, tt.body)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
+			}
+			var payload bookingError
+			decode(t, rec, &payload)
+			if payload.Error == "" {
+				t.Error("ожидалось сообщение об ошибке в ответе")
+			}
+		})
+	}
+}
+
+// TestHandleCreateBookingDayBoundaries проверяет «границы дня» из исследования #3:
+// слот целиком помещается в рабочие часы 09:00–18:00 дня Владельца,
+// момент другого дня Владельца отклоняется.
+func TestHandleCreateBookingDayBoundaries(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		date       string
+		start      string
+		wantStatus int
+	}{
+		{
+			name:       "последний слот 17:30 MSK заканчивается в 18:00",
+			date:       "2026-03-28",
+			start:      "2026-03-28T14:30:00Z",
+			wantStatus: http.StatusCreated,
+		},
+		{
+			name:       "18:00 MSK — за рабочими часами",
+			date:       "2026-03-28",
+			start:      "2026-03-28T15:00:00Z",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "08:30 MSK — до рабочих часов",
+			date:       "2026-03-28",
+			start:      "2026-03-28T05:30:00Z",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "09:15 MSK — не по сетке 30 минут",
+			date:       "2026-03-28",
+			start:      "2026-03-28T06:15:00Z",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "момент другого дня Владельца",
+			date:       "2026-03-28",
+			start:      "2026-03-29T06:00:00Z",
+			wantStatus: http.StatusBadRequest,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, mux := newTestServer(t)
+
+			body := `{"date":"` + tt.date + `","start":"` + tt.start + `"}`
+			rec := postBooking(t, mux, body)
+
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("ожидался %d, получен %d: %s", tt.wantStatus, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestHandleCreateBookingDayBoundaryDST проверяет границу дня Владельца
+// в день осеннего перехода (25 часов): момент 03:00Z — это ещё 31 октября
+// по местному времени Нью-Йорка, то есть другой день Владельца.
+func TestHandleCreateBookingDayBoundaryDST(t *testing.T) {
+	t.Parallel()
+
+	server, mux := newTestServer(t)
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("не удалось загрузить часовой пояс America/New_York: %v", err)
+	}
+	server.ownerLoc = ny
+
+	// 03:00Z 1 ноября — 31 октября 23:00 EDT: день Владельца не тот.
+	rec := postBooking(t, mux, `{"date":"2026-11-01","start":"2026-11-01T03:00:00Z"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 14:00Z 1 ноября — 09:00 EST: первый слот дня Владельца.
+	rec = postBooking(t, mux, `{"date":"2026-11-01","start":"2026-11-01T14:00:00Z"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -165,11 +448,9 @@ func TestHandleUpcoming(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
 
-	for _, tt := range []string{"09:00", "10:00"} {
-		body := `{"date":"2026-03-28","time":"` + tt + `"}`
-		req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
+	for _, start := range []string{"2026-03-28T06:00:00Z", "2026-03-28T07:00:00Z"} {
+		body := `{"date":"2026-03-28","start":"` + start + `"}`
+		rec := postBooking(t, mux, body)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("ожидался 201, получен %d", rec.Code)
 		}
@@ -190,54 +471,8 @@ func TestHandleUpcoming(t *testing.T) {
 	if len(payload.Bookings) != 2 {
 		t.Fatalf("ожидалось 2 брони, получено %d", len(payload.Bookings))
 	}
-	if payload.Bookings[0].Time != "09:00" {
+	if payload.Bookings[0].StartAt != "2026-03-28T06:00:00Z" {
 		t.Errorf("брони отсортированы неверно: %v", payload.Bookings)
-	}
-}
-
-func TestHandleSlotsMissingDate(t *testing.T) {
-	t.Parallel()
-	_, mux := newTestServer(t)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/slots", nil)
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("ожидался 400, получен %d", rec.Code)
-	}
-}
-
-func TestHandleCreateBookingValidation(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		body string
-	}{
-		{"битая дата", `{"date":"28.03.2026","time":"09:00"}`},
-		{"битое время", `{"date":"2026-03-28","time":"nine"}`},
-		{"вне сетки", `{"date":"2026-03-28","time":"08:00"}`},
-		{"плохой email", `{"date":"2026-03-28","time":"09:00","email":"not-an-email"}`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			_, mux := newTestServer(t)
-
-			req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(tt.body))
-			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, req)
-
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
-			}
-			var payload bookingError
-			decode(t, rec, &payload)
-			if payload.Error == "" {
-				t.Error("ожидалось сообщение об ошибке в ответе")
-			}
-		})
 	}
 }
 
@@ -267,9 +502,7 @@ func TestHandleSlotsStorageError(t *testing.T) {
 		t.Fatalf("ошибка закрытия хранилища: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/slots?date=2026-03-28", nil)
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
+	rec := getSlots(t, mux, "2026-03-28")
 
 	assertInternalError(t, rec)
 }
@@ -282,10 +515,7 @@ func TestHandleCreateBookingStorageError(t *testing.T) {
 	}
 
 	// Тело валидно и слот будущий — запрос дойдёт до хранилища и упадёт.
-	body := `{"date":"2026-03-28","time":"09:00"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z"}`)
 
 	assertInternalError(t, rec)
 }
