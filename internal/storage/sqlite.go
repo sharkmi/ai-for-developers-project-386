@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -17,9 +18,11 @@ type Storage struct {
 	db *sql.DB
 }
 
-// Момент начала брони хранится в UTC (ADR 0001); UNIQUE по нормализованному
-// моменту делает двойную бронь одного и того же времени невозможной.
-// Бронь связывается с Типом встречи и может содержать комментарий Гостя.
+// Момент начала брони хранится в UTC (ADR 0001). Правило занятости:
+// интервалы броней [старт, старт + длительность) не пересекаются между
+// любыми типами встреч — проверка пересечения и вставка выполняются
+// в транзакции (см. Create). Бронь связывается с Типом встречи
+// и может содержать комментарий Гостя.
 const schema = `
 CREATE TABLE IF NOT EXISTS bookings (
 	id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -27,7 +30,7 @@ CREATE TABLE IF NOT EXISTS bookings (
 	user_name       TEXT NOT NULL,
 	user_email      TEXT NOT NULL,
 	comment         TEXT NOT NULL DEFAULT '',
-	start_at        TEXT NOT NULL UNIQUE,
+	start_at        TEXT NOT NULL,
 	created_at      TEXT NOT NULL
 );
 
@@ -91,20 +94,51 @@ func (s *Storage) TakenTimes(date string, loc *time.Location) (map[string]bool, 
 }
 
 // Create сохраняет бронь: момент начала хранится в UTC (ADR 0001),
-// бронь ссылается на тип встречи. Занятый момент отклоняется уникальным
-// индексом, поэтому гонка при одновременных запросах невозможна.
-func (s *Storage) Create(req domain.BookingRequest, start time.Time, now time.Time) (domain.Booking, error) {
+// бронь ссылается на тип встречи. Правило занятости: интервал брони
+// [старт, старт + длительность) не пересекается с интервалами существующих
+// броней между любыми типами встреч. Проверка пересечения и вставка
+// выполняются в транзакции BEGIN IMMEDIATE: одно соединение
+// (MaxOpenConns(1)) сериализует запись, поэтому одновременные запросы
+// не могут создать пересекающиеся брони.
+func (s *Storage) Create(req domain.BookingRequest, start time.Time, durationMinutes int, now time.Time) (domain.Booking, error) {
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return domain.Booking{}, fmt.Errorf("не удалось получить соединение с базой: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return domain.Booking{}, fmt.Errorf("не удалось начать транзакцию: %w", err)
+	}
+
+	booking, err := s.createInTransaction(ctx, conn, req, start, durationMinutes, now)
+	if err != nil {
+		_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+		return domain.Booking{}, err
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+		return domain.Booking{}, fmt.Errorf("не удалось завершить транзакцию: %w", err)
+	}
+	return booking, nil
+}
+
+// createInTransaction проверяет пересечение времени и вставляет бронь
+// внутри уже открытой транзакции.
+func (s *Storage) createInTransaction(ctx context.Context, conn *sql.Conn, req domain.BookingRequest, start time.Time, durationMinutes int, now time.Time) (domain.Booking, error) {
+	if err := checkOverlap(ctx, conn, start, durationMinutes); err != nil {
+		return domain.Booking{}, err
+	}
+
 	startAt := start.UTC().Format(time.RFC3339)
 	createdAt := now.UTC().Format(time.RFC3339)
-	res, err := s.db.Exec(
+	res, err := conn.ExecContext(ctx,
 		`INSERT INTO bookings (meeting_type_id, user_name, user_email, comment, start_at, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		req.MeetingTypeID, req.Name, req.Email, req.Comment, startAt, createdAt,
 	)
 	if err != nil {
-		if isUniqueViolation(err) {
-			return domain.Booking{}, domain.ErrSlotTaken
-		}
 		return domain.Booking{}, fmt.Errorf("не удалось сохранить бронь: %w", err)
 	}
 
@@ -121,6 +155,37 @@ func (s *Storage) Create(req domain.BookingRequest, start time.Time, now time.Ti
 		StartAt:       startAt,
 		CreatedAt:     createdAt,
 	}, nil
+}
+
+// checkOverlap проверяет правило занятости: интервал новой брони
+// [start, start + durationMinutes) не должен пересекаться с интервалами
+// существующих броней — между любыми типами встреч. Длительности
+// существующих броней берутся из типов через JOIN. Интервалы полуоткрытые:
+// касание границ — не конфликт.
+func checkOverlap(ctx context.Context, conn *sql.Conn, start time.Time, durationMinutes int) error {
+	end := start.Add(time.Duration(durationMinutes) * time.Minute)
+	var found int
+	err := conn.QueryRowContext(ctx,
+		`SELECT 1 FROM bookings b
+		 JOIN meeting_types mt ON mt.id = b.meeting_type_id
+		 WHERE datetime(b.start_at, '+' || mt.duration_minutes || ' minutes') > ?
+		   AND datetime(b.start_at) < ?`,
+		sqliteTime(start), sqliteTime(end),
+	).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("не удалось проверить пересечение времени: %w", err)
+	}
+	return domain.ErrSlotTaken
+}
+
+// sqliteTime приводит момент к формату SQLite datetime() ("YYYY-MM-DD HH:MM:SS"):
+// в запросе пересечения моменты хранятся в RFC3339 в UTC и сравниваются
+// с границами интервала в этом формате.
+func sqliteTime(t time.Time) string {
+	return t.UTC().Format("2006-01-02 15:04:05")
 }
 
 // ListUpcoming возвращает все брони, отсортированные по моменту начала.

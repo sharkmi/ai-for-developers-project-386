@@ -138,7 +138,7 @@ func (s *Server) HandleCreateBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	booking, err := s.storage.Create(req, start, now)
+	booking, err := s.storage.Create(req, start, meetingType.DurationMinutes, now)
 	if err != nil {
 		if errors.Is(err, domain.ErrSlotTaken) {
 			writeError(w, http.StatusConflict, err.Error())

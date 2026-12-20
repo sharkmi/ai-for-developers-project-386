@@ -10,7 +10,7 @@ import (
 
 // Ошибки домена бронирования.
 var (
-	ErrSlotTaken         = errors.New("слот уже занят")
+	ErrSlotTaken         = errors.New("выбранное время пересекается с существующей бронью")
 	ErrPastSlot          = errors.New("нельзя забронировать прошедший слот")
 	ErrUnknownSlot       = errors.New("время не входит в сетку слотов")
 	ErrInvalidBooking    = errors.New("неверные данные брони")

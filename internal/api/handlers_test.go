@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -472,6 +473,128 @@ func TestHandleCreateBookingConflict(t *testing.T) {
 		if rec.Code != wantStatus {
 			t.Fatalf("бронь #%d: ожидался %d, получен %d: %s", i+1, wantStatus, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// TestHandleCreateBookingOverlapExample покрывает пример из задания:
+// после брони 10:00–11:00 запись с 10:30 отклоняется, с 11:00 допустима.
+// Интервал брони полуоткрытый [старт, старт + длительность): касание
+// границ — не конфликт.
+func TestHandleCreateBookingOverlapExample(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "deep", 60)
+
+	// Бронь 10:00–11:00 MSK (07:00Z–08:00Z), тип deep (60 минут).
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T07:00:00Z","meetingTypeId":"deep","name":"Иван","email":"ivan@example.com"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("бронь 10:00 MSK: ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Запись с 10:30 MSK: интервал [10:30, 11:30) пересекается с [10:00, 11:00).
+	rec = postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T07:30:00Z","meetingTypeId":"deep","name":"Анна","email":"anna@example.com"}`)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("бронь 10:30 MSK: ожидался 409, получен %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload bookingError
+	decode(t, rec, &payload)
+	if payload.Error == "" {
+		t.Error("ожидалось понятное сообщение о конфликте в ответе")
+	}
+
+	// Запись с 11:00 MSK: касается границы предыдущего интервала — допустима.
+	rec = postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T08:00:00Z","meetingTypeId":"deep","name":"Пётр","email":"petr@example.com"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("бронь 11:00 MSK: ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestHandleCreateBookingOverlapAcrossMeetingTypes проверяет правило
+// занятости между разными типами встреч: длительности различаются,
+// интервалы всё равно не пересекаются. Касание границ — не конфликт.
+func TestHandleCreateBookingOverlapAcrossMeetingTypes(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
+	createMeetingType(t, mux, "deep", 60)
+
+	// Бронь deep 09:00–10:00 MSK (06:00Z–07:00Z).
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"deep","name":"Иван","email":"ivan@example.com"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Тип intro (30 минут), старт 09:30 MSK: интервал [09:30, 10:00)
+	// пересекается с [09:00, 10:00) — отклоняется.
+	rec = postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:30:00Z","meetingTypeId":"intro","name":"Анна","email":"anna@example.com"}`)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("старт 09:30 MSK типом intro: ожидался 409, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Старт 10:00 MSK типом intro: касается границы — допустим.
+	rec = postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T07:00:00Z","meetingTypeId":"intro","name":"Пётр","email":"petr@example.com"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("старт 10:00 MSK типом intro: ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestHandleCreateBookingOverlapNewLonger проверяет симметричность правила:
+// новая бронь длиннее существующей и накрывает её — конфликт.
+func TestHandleCreateBookingOverlapNewLonger(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
+	createMeetingType(t, mux, "deep", 60)
+
+	// Бронь intro 09:30–10:00 MSK (06:30Z–07:00Z).
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:30:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Бронь deep 09:00–10:00 MSK накрывает существующую — конфликт.
+	rec = postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"deep","name":"Анна","email":"anna@example.com"}`)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("ожидался 409, получен %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestHandleCreateBookingConcurrent проверяет одновременные запросы на один
+// слот: проходит ровно одна бронь, остальные получают 409. Транзакция
+// BEGIN IMMEDIATE и одно соединение (MaxOpenConns(1)) сериализуют запись.
+func TestHandleCreateBookingConcurrent(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
+
+	const guests = 8
+	codes := make([]int, guests)
+	var wg sync.WaitGroup
+	for i := 0; i < guests; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			body := `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","name":"Гость ` + strconv.Itoa(i) + `","email":"guest` + strconv.Itoa(i) + `@example.com"}`
+			req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			codes[i] = rec.Code
+		}(i)
+	}
+	wg.Wait()
+
+	created := 0
+	for i, code := range codes {
+		switch code {
+		case http.StatusCreated:
+			created++
+		case http.StatusConflict:
+		default:
+			t.Errorf("гость #%d: неожиданный код ответа %d", i, code)
+		}
+	}
+	if created != 1 {
+		t.Errorf("ожидалась ровно одна бронь, создано %d из %d", created, guests)
 	}
 }
 
