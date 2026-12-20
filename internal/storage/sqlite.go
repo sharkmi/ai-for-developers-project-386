@@ -26,9 +26,16 @@ CREATE TABLE IF NOT EXISTS bookings (
 	start_at   TEXT NOT NULL UNIQUE,
 	created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS meeting_types (
+	id               TEXT PRIMARY KEY,
+	title            TEXT NOT NULL,
+	description      TEXT NOT NULL,
+	duration_minutes INTEGER NOT NULL
+);
 `
 
-// Open открывает базу SQLite по пути path и создаёт таблицу броней.
+// Open открывает базу SQLite по пути path и создаёт таблицы броней и типов встреч.
 // Путь ":memory:" использует базу в памяти.
 func Open(path string) (*Storage, error) {
 	db, err := sql.Open("sqlite", path)
@@ -139,4 +146,47 @@ func (s *Storage) ListUpcoming() ([]domain.Booking, error) {
 // isUniqueViolation проверяет ошибку SQLite на нарушение UNIQUE-индекса.
 func isUniqueViolation(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
+// CreateMeetingType сохраняет тип встречи. Занятый id отклоняется
+// первичным ключом, поэтому гонка при одновременных запросах невозможна.
+func (s *Storage) CreateMeetingType(req domain.MeetingTypeRequest) (domain.MeetingType, error) {
+	_, err := s.db.Exec(
+		`INSERT INTO meeting_types (id, title, description, duration_minutes)
+		 VALUES (?, ?, ?, ?)`,
+		req.ID, req.Title, req.Description, req.DurationMinutes,
+	)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return domain.MeetingType{}, domain.ErrMeetingTypeIDTaken
+		}
+		return domain.MeetingType{}, fmt.Errorf("не удалось сохранить тип встречи: %w", err)
+	}
+	return domain.MeetingType(req), nil
+}
+
+// ListMeetingTypes возвращает все типы встреч, отсортированные по id.
+func (s *Storage) ListMeetingTypes() ([]domain.MeetingType, error) {
+	rows, err := s.db.Query(
+		`SELECT id, title, description, duration_minutes
+		 FROM meeting_types
+		 ORDER BY id`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("не удалось получить список типов встреч: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var types []domain.MeetingType
+	for rows.Next() {
+		var mt domain.MeetingType
+		if err := rows.Scan(&mt.ID, &mt.Title, &mt.Description, &mt.DurationMinutes); err != nil {
+			return nil, fmt.Errorf("не удалось прочитать тип встречи: %w", err)
+		}
+		types = append(types, mt)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ошибка выборки типов встреч: %w", err)
+	}
+	return types, nil
 }

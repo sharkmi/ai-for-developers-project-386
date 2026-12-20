@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ApiError, createBooking, fetchSlots, fetchUpcoming } from './api'
+import {
+  ApiError,
+  createBooking,
+  createMeetingType,
+  fetchMeetingTypes,
+  fetchSlots,
+  fetchUpcoming,
+} from './api'
 
 // Заглушка ответа fetch: в jsdom полного Response нет.
 function jsonResponse(body: unknown, status = 200) {
@@ -93,5 +100,40 @@ describe('api', () => {
     expect(error).toBeInstanceOf(ApiError)
     expect((error as ApiError).status).toBe(500)
     expect((error as ApiError).message).toBe('Ошибка запроса: 500')
+  })
+
+  it('fetchMeetingTypes запрашивает публичный список типов встреч', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ meetingTypes: [] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const data = await fetchMeetingTypes()
+
+    expect(data.meetingTypes).toEqual([])
+    const [url] = fetchMock.mock.calls[0] as [string]
+    expect(url).toBe('/api/meeting-types')
+  })
+
+  it('createMeetingType отправляет POST с телом JSON', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ meetingType: { id: 'intro' } }, 201))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await createMeetingType({
+      id: 'intro',
+      title: 'Знакомство',
+      description: 'Первый звонок',
+      durationMinutes: 30,
+    })
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/meeting-types')
+    expect(init?.method).toBe('POST')
+    expect(JSON.parse(String(init?.body))).toEqual({
+      id: 'intro',
+      title: 'Знакомство',
+      description: 'Первый звонок',
+      durationMinutes: 30,
+    })
   })
 })
