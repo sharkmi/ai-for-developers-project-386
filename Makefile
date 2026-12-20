@@ -20,7 +20,7 @@ run:
 web-dev:
 	cd web && npm run dev
 
-## Собрать Docker-образ (имя — как в docker-compose.yml)
+## Собрать Docker-образ (compose присваивает ему имя <проект>-<сервис>)
 docker-build:
 	docker compose build
 

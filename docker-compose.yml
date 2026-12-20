@@ -6,10 +6,13 @@ services:
     build: .
     ports:
       - "8080:8080"
+    # Сервис должен подниматься сам после перезапуска Docker: разумный
+    # дефолт для серверного контейнера (база лежит в именованном volume).
     restart: unless-stopped
     volumes:
       - bookings-data:/data
-    command: ["-addr", ":8080", "-db", "/data/bookings.db"]
+    # Флаги запуска (-addr / -db) заданы в CMD Dockerfile — единый источник;
+    # compose наследует CMD образа, поэтому command здесь не нужен.
     healthcheck:
       # busybox wget входит в базовый образ alpine; эндпоинт /health отвечает
       # и на GET, и на HEAD (ServeMux Go сопоставляет HEAD с паттерном GET).
