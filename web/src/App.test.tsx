@@ -18,6 +18,9 @@ const meetingTypes = [
   { id: 'intro', title: 'Знакомство', description: 'Первый звонок', durationMinutes: 30 },
 ]
 
+// Ответ заглушки fetch: форма как у Response в браузере.
+type MockResponse = { ok: boolean; status: number; json: () => Promise<unknown> }
+
 // Заглушка API: список типов встреч (публичная ссылка разбирается по нему).
 function mockMeetingTypesApi() {
   vi.stubGlobal(
@@ -90,6 +93,50 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Записаться' }))
     expect(
       await screen.findByRole('heading', { level: 2, name: 'Выберите тип встречи' }),
+    ).toBeDefined()
+  })
+
+  it('переход по навигации во время запроса типов встреч отменяет разбор публичной ссылки', async () => {
+    stubPathname('/intro')
+    // Ответ на запрос типов встреч приходит по команде теста: гость успевает
+    // перейти по навигации раньше, чем приложение разберёт ссылку.
+    let resolveTypes: (response: MockResponse) => void = () => {}
+    const typesResponse = new Promise<MockResponse>((resolve) => {
+      resolveTypes = resolve
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/meeting-types') return typesResponse
+        if (url === '/api/bookings/upcoming') {
+          return { ok: true, status: 200, json: async () => ({ bookings: [] }) }
+        }
+        throw new Error(`неожиданный запрос: ${url}`)
+      }),
+    )
+    render(<App />)
+
+    // Гость переходит по навигации, пока запрос типов встреч не разрешился
+    // (на главной одноимённые кнопки навигации и hero — берём кнопку навигации).
+    fireEvent.click(
+      within(screen.getByRole('navigation')).getByRole('button', {
+        name: 'Предстоящие события',
+      }),
+    )
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Предстоящие события' }),
+    ).toBeDefined()
+
+    // Поздний ответ API: разбор публичной ссылки уже не действует —
+    // приложение остаётся на странице, куда перешёл гость.
+    await act(async () => {
+      resolveTypes({ ok: true, status: 200, json: async () => ({ meetingTypes }) })
+    })
+    expect(
+      screen.queryByRole('heading', { level: 1, name: 'Запись на звонок' }),
+    ).toBeNull()
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Предстоящие события' }),
     ).toBeDefined()
   })
 

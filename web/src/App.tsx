@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { fetchMeetingTypes, type MeetingType } from './api'
 import Booking from './pages/Booking'
 import Home from './pages/Home'
@@ -25,6 +25,9 @@ export default function App() {
   // Тип встречи, выбранный по публичной ссылке: запись открывается
   // сразу с этим типом (фаза выбора типа пропускается).
   const [linkType, setLinkType] = useState<MeetingType | null>(null)
+  // Гость уже перешёл по навигации: поздний ответ разбора публичной
+  // ссылки игнорируется, страница гостя не перекрывается.
+  const navigated = useRef(false)
 
   useEffect(() => {
     const slug = slugFromPath(window.location.pathname)
@@ -32,7 +35,8 @@ export default function App() {
     let cancelled = false
     fetchMeetingTypes()
       .then(({ meetingTypes }) => {
-        if (cancelled) return
+        // Ссылку разбираем, только если гость не перешёл по навигации раньше.
+        if (cancelled || navigated.current) return
         const type = meetingTypes.find((t) => t.id === slug)
         if (type) {
           setLinkType(type)
@@ -51,6 +55,7 @@ export default function App() {
   // openPage — переход по навигации: публичная ссылка при загрузке
   // больше не действует, выбор типа начинается с обычного списка.
   const openPage = (next: Page) => {
+    navigated.current = true
     setLinkType(null)
     setPage(next)
   }
