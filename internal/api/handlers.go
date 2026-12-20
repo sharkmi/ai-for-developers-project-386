@@ -26,6 +26,8 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/slots", s.HandleSlots)
 	mux.HandleFunc("POST /api/bookings", s.HandleCreateBooking)
 	mux.HandleFunc("GET /api/bookings/upcoming", s.HandleUpcoming)
+	mux.HandleFunc("GET /api/meeting-types", s.HandleListMeetingTypes)
+	mux.HandleFunc("POST /api/meeting-types", s.HandleCreateMeetingType)
 }
 
 // HandleSlots отдаёт сетку слотов на день с актуальными статусами.
@@ -103,6 +105,47 @@ func (s *Server) HandleUpcoming(w http.ResponseWriter, r *http.Request) {
 		bookings = []domain.Booking{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"bookings": bookings})
+}
+
+// HandleListMeetingTypes отдаёт публичный список типов встреч.
+// GET /api/meeting-types
+func (s *Server) HandleListMeetingTypes(w http.ResponseWriter, r *http.Request) {
+	types, err := s.storage.ListMeetingTypes()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
+		return
+	}
+	if types == nil {
+		types = []domain.MeetingType{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"meetingTypes": types})
+}
+
+// HandleCreateMeetingType создаёт тип встречи (разделы Владельца, без входа).
+// POST /api/meeting-types {"id":"intro","title":"...","description":"...","durationMinutes":30}
+func (s *Server) HandleCreateMeetingType(w http.ResponseWriter, r *http.Request) {
+	var req domain.MeetingTypeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "некорректный JSON в теле запроса")
+		return
+	}
+	req = req.Normalize()
+	if err := req.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	meetingType, err := s.storage.CreateMeetingType(req)
+	if err != nil {
+		if errors.Is(err, domain.ErrMeetingTypeIDTaken) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{"meetingType": meetingType})
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

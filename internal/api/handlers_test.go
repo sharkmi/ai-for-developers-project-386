@@ -303,3 +303,197 @@ func TestHandleUpcomingStorageError(t *testing.T) {
 
 	assertInternalError(t, rec)
 }
+
+func TestHandleCreateMeetingType(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	body := `{"id":"intro","title":"Знакомство","description":"Первый звонок","durationMinutes":30}`
+	req := httptest.NewRequest(http.MethodPost, "/api/meeting-types", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		MeetingType domain.MeetingType `json:"meetingType"`
+	}
+	decode(t, rec, &payload)
+	if payload.MeetingType.ID != "intro" {
+		t.Errorf("неверный id типа: %s", payload.MeetingType.ID)
+	}
+	if payload.MeetingType.Title != "Знакомство" ||
+		payload.MeetingType.Description != "Первый звонок" ||
+		payload.MeetingType.DurationMinutes != 30 {
+		t.Errorf("неверные поля типа: %+v", payload.MeetingType)
+	}
+}
+
+func TestHandleCreateMeetingTypeTrimsID(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	// Пробелы вокруг id обрезаются: публичная ссылка вида /<id> не должна содержать пробелы.
+	body := `{"id":"  intro  ","title":"Знакомство","durationMinutes":30}`
+	req := httptest.NewRequest(http.MethodPost, "/api/meeting-types", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		MeetingType domain.MeetingType `json:"meetingType"`
+	}
+	decode(t, rec, &payload)
+	if payload.MeetingType.ID != "intro" {
+		t.Errorf("ожидался id без пробелов, получен: %q", payload.MeetingType.ID)
+	}
+}
+
+func TestHandleCreateMeetingTypeValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"пустой id", `{"id":"","title":"Знакомство","durationMinutes":30}`},
+		{"id из пробелов", `{"id":"   ","title":"Знакомство","durationMinutes":30}`},
+		{"нулевая длительность", `{"id":"intro","title":"Знакомство","durationMinutes":0}`},
+		{"отрицательная длительность", `{"id":"intro","title":"Знакомство","durationMinutes":-30}`},
+		{"без длительности", `{"id":"intro","title":"Знакомство"}`},
+		{"дробная длительность", `{"id":"intro","title":"Знакомство","durationMinutes":30.5}`},
+		{"битый JSON", `{`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, mux := newTestServer(t)
+
+			req := httptest.NewRequest(http.MethodPost, "/api/meeting-types", bytes.NewBufferString(tt.body))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
+			}
+			var payload bookingError
+			decode(t, rec, &payload)
+			if payload.Error == "" {
+				t.Error("ожидалось сообщение об ошибке в ответе")
+			}
+		})
+	}
+}
+
+func TestHandleCreateMeetingTypeDuplicateID(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	body := `{"id":"intro","title":"Знакомство","durationMinutes":30}`
+	var rec *httptest.ResponseRecorder
+	for i, wantStatus := range []int{http.StatusCreated, http.StatusConflict} {
+		req := httptest.NewRequest(http.MethodPost, "/api/meeting-types", bytes.NewBufferString(body))
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != wantStatus {
+			t.Fatalf("создание #%d: ожидался %d, получен %d: %s", i+1, wantStatus, rec.Code, rec.Body.String())
+		}
+	}
+
+	var payload bookingError
+	decode(t, rec, &payload)
+	if payload.Error != "тип встречи с таким id уже существует" {
+		t.Errorf("неверное сообщение о конфликте: %q", payload.Error)
+	}
+}
+
+func TestHandleListMeetingTypes(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	for _, body := range []string{
+		`{"id":"intro","title":"Знакомство","description":"Первый звонок","durationMinutes":30}`,
+		`{"id":"deep","title":"Глубокое интервью","description":"Техническое собеседование","durationMinutes":60}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/meeting-types", bytes.NewBufferString(body))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/meeting-types", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ожидался 200, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		MeetingTypes []domain.MeetingType `json:"meetingTypes"`
+	}
+	decode(t, rec, &payload)
+	if len(payload.MeetingTypes) != 2 {
+		t.Fatalf("ожидалось 2 типа, получено %d", len(payload.MeetingTypes))
+	}
+	// Публичный список отсортирован по id.
+	if payload.MeetingTypes[0].ID != "deep" || payload.MeetingTypes[1].ID != "intro" {
+		t.Errorf("типы отсортированы неверно: %v", payload.MeetingTypes)
+	}
+	intro := payload.MeetingTypes[1]
+	if intro.Title != "Знакомство" || intro.Description != "Первый звонок" || intro.DurationMinutes != 30 {
+		t.Errorf("неверные поля типа: %+v", intro)
+	}
+}
+
+func TestHandleListMeetingTypesEmpty(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/meeting-types", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ожидался 200, получен %d", rec.Code)
+	}
+	// Пустой список — это массив, а не null.
+	if !strings.Contains(rec.Body.String(), `"meetingTypes":[]`) {
+		t.Errorf("ожидался пустой массив, получен: %s", rec.Body.String())
+	}
+}
+
+func TestHandleCreateMeetingTypeStorageError(t *testing.T) {
+	t.Parallel()
+	server, mux := newTestServer(t)
+	if err := server.storage.Close(); err != nil {
+		t.Fatalf("ошибка закрытия хранилища: %v", err)
+	}
+
+	body := `{"id":"intro","title":"Знакомство","durationMinutes":30}`
+	req := httptest.NewRequest(http.MethodPost, "/api/meeting-types", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	assertInternalError(t, rec)
+}
+
+func TestHandleListMeetingTypesStorageError(t *testing.T) {
+	t.Parallel()
+	server, mux := newTestServer(t)
+	if err := server.storage.Close(); err != nil {
+		t.Fatalf("ошибка закрытия хранилища: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/meeting-types", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	assertInternalError(t, rec)
+}
