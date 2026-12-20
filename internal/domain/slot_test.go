@@ -19,7 +19,7 @@ func TestGenerateSlots(t *testing.T) {
 	t.Parallel()
 	msk := testLocation(t, OwnerTimeZone)
 
-	slots, err := GenerateSlots("2026-03-28", msk)
+	slots, err := GenerateSlots("2026-03-28", 30, msk)
 	if err != nil {
 		t.Fatalf("ошибка генерации слотов: %v", err)
 	}
@@ -54,8 +54,84 @@ func TestGenerateSlotsInvalidDate(t *testing.T) {
 	msk := testLocation(t, OwnerTimeZone)
 
 	for _, date := range []string{"", "28-03-2026", "2026-13-01", "abc", "2026-02-30"} {
-		if _, err := GenerateSlots(date, msk); err == nil {
+		if _, err := GenerateSlots(date, 30, msk); err == nil {
 			t.Errorf("ожидалась ошибка для даты %q", date)
+		}
+	}
+}
+
+// TestGenerateSlotsDuration проверяет сетку слотов для длительности типа
+// встречи: шаг стартов 30 минут (решение D3), слот целиком в рабочих часах
+// 09:00–18:00. Старты — от 09:00 с шагом 30 минут, пока старт + длительность
+// не выйдет за конец рабочего дня.
+func TestGenerateSlotsDuration(t *testing.T) {
+	t.Parallel()
+	msk := testLocation(t, OwnerTimeZone)
+
+	tests := []struct {
+		name          string
+		duration      int
+		wantCount     int
+		wantLastStart string // последний старт в UTC
+		wantLastEnd   string // конец последнего слота в UTC
+	}{
+		{
+			name:     "длительность 30 минут — 18 слотов",
+			duration: 30, wantCount: 18,
+			wantLastStart: "2026-03-28T14:30:00Z", wantLastEnd: "2026-03-28T15:00:00Z",
+		},
+		{
+			name:     "длительность 60 минут — 17 слотов",
+			duration: 60, wantCount: 17,
+			wantLastStart: "2026-03-28T14:00:00Z", wantLastEnd: "2026-03-28T15:00:00Z",
+		},
+		{
+			name:     "длительность 45 минут — 17 слотов",
+			duration: 45, wantCount: 17,
+			wantLastStart: "2026-03-28T14:00:00Z", wantLastEnd: "2026-03-28T14:45:00Z",
+		},
+		{
+			name:     "длительность 15 минут — 18 слотов",
+			duration: 15, wantCount: 18,
+			wantLastStart: "2026-03-28T14:30:00Z", wantLastEnd: "2026-03-28T14:45:00Z",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			slots, err := GenerateSlots("2026-03-28", tt.duration, msk)
+			if err != nil {
+				t.Fatalf("ошибка генерации слотов: %v", err)
+			}
+			if len(slots) != tt.wantCount {
+				t.Fatalf("ожидалось %d слотов, получено %d", tt.wantCount, len(slots))
+			}
+			// Первый слот всегда начинается в 09:00 MSK — 06:00Z.
+			if slots[0].Start != "2026-03-28T06:00:00Z" {
+				t.Errorf("первый слот: ожидался 06:00Z, получен %s", slots[0].Start)
+			}
+			last := slots[len(slots)-1]
+			if last.Start != tt.wantLastStart || last.End != tt.wantLastEnd {
+				t.Errorf("последний слот: ожидался %s–%s, получен %s–%s",
+					tt.wantLastStart, tt.wantLastEnd, last.Start, last.End)
+			}
+		})
+	}
+
+	// Длительность больше рабочего дня — слотов нет.
+	slots, err := GenerateSlots("2026-03-28", 600, msk)
+	if err != nil {
+		t.Fatalf("ошибка генерации слотов: %v", err)
+	}
+	if len(slots) != 0 {
+		t.Errorf("ожидался пустой набор слотов, получено %d", len(slots))
+	}
+
+	// Некорректная длительность отклоняется.
+	for _, duration := range []int{0, -30} {
+		if _, err := GenerateSlots("2026-03-28", duration, msk); err == nil {
+			t.Errorf("ожидалась ошибка для длительности %d", duration)
 		}
 	}
 }
@@ -92,7 +168,7 @@ func TestGenerateSlotsDST(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			slots, err := GenerateSlots(tt.date, ny)
+			slots, err := GenerateSlots(tt.date, 30, ny)
 			if err != nil {
 				t.Fatalf("ошибка генерации слотов: %v", err)
 			}
@@ -175,7 +251,7 @@ func TestMarkTaken(t *testing.T) {
 	t.Parallel()
 	msk := testLocation(t, OwnerTimeZone)
 
-	slots, err := GenerateSlots("2026-03-28", msk)
+	slots, err := GenerateSlots("2026-03-28", 30, msk)
 	if err != nil {
 		t.Fatalf("ошибка генерации слотов: %v", err)
 	}

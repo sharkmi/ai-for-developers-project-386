@@ -7,9 +7,10 @@ import (
 
 // Ошибки домена типов встреч.
 var (
-	ErrMeetingTypeIDEmpty = errors.New("id типа встречи не может быть пустым")
-	ErrInvalidDuration    = errors.New("длительность должна быть целым положительным числом минут")
-	ErrMeetingTypeIDTaken = errors.New("тип встречи с таким id уже существует")
+	ErrMeetingTypeIDEmpty  = errors.New("id типа встречи не может быть пустым")
+	ErrInvalidDuration     = errors.New("длительность должна быть целым положительным числом минут")
+	ErrMeetingTypeIDTaken  = errors.New("тип встречи с таким id уже существует")
+	ErrMeetingTypeNotFound = errors.New("тип встречи не найден")
 )
 
 // MeetingType — тип встречи: публичное описание звонка, созданное Владельцем.

@@ -38,9 +38,10 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 
 // HandleSlots отдаёт сетку слотов на день с актуальными статусами.
 // Дата — день Владельца из окна записи [сегодня, сегодня + 13] (решение D1);
-// слоты — моменты RFC3339 в UTC, ответ подписывает часовой пояс Владельца
-// (конвертацию в пояс Гостя делает фронтенд).
-// GET /api/slots?date=2026-03-28
+// id — тип встречи, длительность которого задаёт размер слота (шаг стартов —
+// 30 минут, решение D3). Слоты — моменты RFC3339 в UTC, ответ подписывает
+// часовой пояс Владельца (конвертацию в пояс Гостя делает фронтенд).
+// GET /api/slots?date=2026-03-28&id=intro
 func (s *Server) HandleSlots(w http.ResponseWriter, r *http.Request) {
 	date := r.URL.Query().Get("date")
 	if err := domain.ValidateDate(date); err != nil {
@@ -52,13 +53,28 @@ func (s *Server) HandleSlots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	meetingTypeID := r.URL.Query().Get("id")
+	if meetingTypeID == "" {
+		writeError(w, http.StatusBadRequest, "необходимо указать id типа встречи")
+		return
+	}
+	meetingType, err := s.storage.GetMeetingType(meetingTypeID)
+	if err != nil {
+		if errors.Is(err, domain.ErrMeetingTypeNotFound) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
+		return
+	}
+
 	taken, err := s.storage.TakenTimes(date, s.ownerLoc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
 		return
 	}
 
-	slots, err := domain.GenerateSlots(date, s.ownerLoc)
+	slots, err := domain.GenerateSlots(date, meetingType.DurationMinutes, s.ownerLoc)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

@@ -10,8 +10,9 @@ const (
 	DayStartHour = 9
 	// DayEndHour — конец рабочего дня: последний слот заканчивается к этому часу.
 	DayEndHour = 18
-	// SlotMinutes — длительность слота в минутах; она же шаг стартов (решение D3).
-	SlotMinutes = 30
+	// SlotStepMinutes — шаг стартов слотов в минутах (решение D3): общий для
+	// всех типов встреч; длительность слота задаёт Тип встречи.
+	SlotStepMinutes = 30
 
 	// DateFormat — формат даты в API и в расписании.
 	DateFormat = "2006-01-02"
@@ -75,17 +76,23 @@ func WindowForDay(date string, loc *time.Location) (time.Time, time.Time, error)
 }
 
 // GenerateSlots строит расписание слотов дня в поясе Владельца loc:
-// с 09:00 до 18:00 с шагом 30 минут, слот целиком помещается в рабочие часы.
-// Моменты выдаются инстантами RFC3339 в UTC (ADR 0001).
-func GenerateSlots(date string, loc *time.Location) ([]Slot, error) {
+// старты с 09:00 с шагом SlotStepMinutes (решение D3), слот длится
+// durationMinutes (длительность Типа встречи) и целиком помещается
+// в рабочие часы 09:00–18:00. Моменты выдаются инстантами RFC3339
+// в UTC (ADR 0001).
+func GenerateSlots(date string, durationMinutes int, loc *time.Location) ([]Slot, error) {
+	if durationMinutes <= 0 {
+		return nil, ErrInvalidDuration
+	}
 	winStart, winEnd, err := WindowForDay(date, loc)
 	if err != nil {
 		return nil, err
 	}
 
-	slotDuration := time.Duration(SlotMinutes) * time.Minute
+	slotDuration := time.Duration(durationMinutes) * time.Minute
+	step := time.Duration(SlotStepMinutes) * time.Minute
 	var slots []Slot
-	for start := winStart; start.Add(slotDuration).Compare(winEnd) <= 0; start = start.Add(slotDuration) {
+	for start := winStart; start.Add(slotDuration).Compare(winEnd) <= 0; start = start.Add(step) {
 		end := start.Add(slotDuration)
 		slots = append(slots, Slot{
 			Start:  start.UTC().Format(time.RFC3339),

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -53,12 +54,25 @@ func assertInternalError(t *testing.T, rec *httptest.ResponseRecorder) {
 	}
 }
 
-func getSlots(t *testing.T, mux *http.ServeMux, date string) *httptest.ResponseRecorder {
+func getSlots(t *testing.T, mux *http.ServeMux, date, meetingTypeID string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/api/slots?date="+date, nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/slots?date="+date+"&id="+meetingTypeID, nil)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	return rec
+}
+
+// createMeetingType создаёт тип встречи через API: подготовка данных для
+// тестов сетки слотов и бронирования.
+func createMeetingType(t *testing.T, mux *http.ServeMux, id string, durationMinutes int) {
+	t.Helper()
+	body := `{"id":"` + id + `","title":"Тип ` + id + `","durationMinutes":` + strconv.Itoa(durationMinutes) + `}`
+	req := httptest.NewRequest(http.MethodPost, "/api/meeting-types", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("не удалось создать тип %q: %d: %s", id, rec.Code, rec.Body.String())
+	}
 }
 
 func postBooking(t *testing.T, mux *http.ServeMux, body string) *httptest.ResponseRecorder {
@@ -85,8 +99,9 @@ func slotsPayload(t *testing.T, rec *httptest.ResponseRecorder) struct {
 func TestHandleSlots(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
 
-	rec := getSlots(t, mux, "2026-03-28")
+	rec := getSlots(t, mux, "2026-03-28", "intro")
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("ожидался 200, получен %d: %s", rec.Code, rec.Body.String())
@@ -117,7 +132,7 @@ func TestHandleSlotsBadDate(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
 
-	rec := getSlots(t, mux, "abc")
+	rec := getSlots(t, mux, "abc", "intro")
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("ожидался 400, получен %d", rec.Code)
@@ -143,9 +158,10 @@ func TestHandleSlotsMissingDate(t *testing.T) {
 func TestHandleSlotsOutsideWindow(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
 
 	for _, date := range []string{"2026-03-26", "2026-04-10"} {
-		rec := getSlots(t, mux, date)
+		rec := getSlots(t, mux, date, "intro")
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("дата %s: ожидался 400, получен %d: %s", date, rec.Code, rec.Body.String())
 		}
@@ -158,10 +174,59 @@ func TestHandleSlotsOutsideWindow(t *testing.T) {
 
 	// Границы окна доступны.
 	for _, date := range []string{"2026-03-27", "2026-04-09"} {
-		rec := getSlots(t, mux, date)
+		rec := getSlots(t, mux, date, "intro")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("дата %s: ожидался 200, получен %d: %s", date, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// TestHandleSlotsByMeetingTypeDuration проверяет, что сетка слотов строится
+// для длительности выбранного типа: шаг стартов 30 минут (решение D3),
+// слот целиком в рабочих часах 09:00–18:00.
+func TestHandleSlotsByMeetingTypeDuration(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
+	createMeetingType(t, mux, "deep", 60)
+
+	// Тип длительностью 60 минут: старты 09:00–17:00 MSK с шагом 30 минут —
+	// 17 слотов; последний заканчивается ровно в 18:00 MSK.
+	payload := slotsPayload(t, getSlots(t, mux, "2026-03-28", "deep"))
+	if len(payload.Slots) != 17 {
+		t.Fatalf("ожидалось 17 слотов, получено %d", len(payload.Slots))
+	}
+	if payload.Slots[0].Start != "2026-03-28T06:00:00Z" || payload.Slots[0].End != "2026-03-28T07:00:00Z" {
+		t.Errorf("первый слот: ожидался 06:00Z–07:00Z, получен %s–%s",
+			payload.Slots[0].Start, payload.Slots[0].End)
+	}
+	last := payload.Slots[len(payload.Slots)-1]
+	if last.Start != "2026-03-28T14:00:00Z" || last.End != "2026-03-28T15:00:00Z" {
+		t.Errorf("последний слот: ожидался 14:00Z–15:00Z, получен %s–%s", last.Start, last.End)
+	}
+
+	// Тип длительностью 30 минут — прежняя сетка из 18 слотов.
+	payload = slotsPayload(t, getSlots(t, mux, "2026-03-28", "intro"))
+	if len(payload.Slots) != 18 {
+		t.Fatalf("ожидалось 18 слотов, получено %d", len(payload.Slots))
+	}
+}
+
+// TestHandleSlotsUnknownMeetingType проверяет, что сетка слотов требует
+// существующий тип встречи: неизвестный id и отсутствие id отклоняются.
+func TestHandleSlotsUnknownMeetingType(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
+
+	rec := getSlots(t, mux, "2026-03-28", "nope")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("неизвестный id: ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = getSlots(t, mux, "2026-03-28", "")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("без id: ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -188,6 +253,7 @@ func TestHandleCreateBookingOutsideWindow(t *testing.T) {
 func TestHandleSlotsTaken(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
 
 	// Бронь на 09:00 MSK — 06:00Z.
 	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z"}`)
@@ -195,7 +261,7 @@ func TestHandleSlotsTaken(t *testing.T) {
 		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
 	}
 
-	payload := slotsPayload(t, getSlots(t, mux, "2026-03-28"))
+	payload := slotsPayload(t, getSlots(t, mux, "2026-03-28", "intro"))
 	if payload.Slots[0].Status != domain.SlotTaken {
 		t.Errorf("слот 09:00 MSK должен быть занят: %+v", payload.Slots[0])
 	}
@@ -248,8 +314,9 @@ func TestHandleSlotsDST(t *testing.T) {
 			}
 			server.ownerLoc = ny
 			server.now = func() time.Time { return tt.now }
+			createMeetingType(t, mux, "intro", 30)
 
-			payload := slotsPayload(t, getSlots(t, mux, tt.date))
+			payload := slotsPayload(t, getSlots(t, mux, tt.date, "intro"))
 			if len(payload.Slots) != 18 {
 				t.Fatalf("ожидалось 18 слотов, получено %d", len(payload.Slots))
 			}
@@ -551,11 +618,12 @@ func TestHandleUpcomingEmpty(t *testing.T) {
 func TestHandleSlotsStorageError(t *testing.T) {
 	t.Parallel()
 	server, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
 	if err := server.storage.Close(); err != nil {
 		t.Fatalf("ошибка закрытия хранилища: %v", err)
 	}
 
-	rec := getSlots(t, mux, "2026-03-28")
+	rec := getSlots(t, mux, "2026-03-28", "intro")
 
 	assertInternalError(t, rec)
 }

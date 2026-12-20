@@ -96,12 +96,12 @@ func BookingStart(date, start string, loc *time.Location) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	slotDuration := time.Duration(SlotMinutes) * time.Minute
-	// Момент — внутри полуоткрытого интервала рабочих часов, кратен шагу
-	// от начала окна, и слот целиком помещается в рабочие часы.
+	step := time.Duration(SlotStepMinutes) * time.Minute
+	// Момент — внутри полуоткрытого интервала рабочих часов и кратен шагу
+	// стартов от начала окна; слот целиком помещается в рабочие часы.
 	if moment.Before(winStart) || !moment.Before(winEnd) ||
-		moment.Sub(winStart)%slotDuration != 0 ||
-		moment.Add(slotDuration).After(winEnd) {
+		moment.Sub(winStart)%step != 0 ||
+		moment.Add(step).After(winEnd) {
 		return time.Time{}, fmt.Errorf("%w: %s", ErrUnknownSlot, start)
 	}
 	return moment.UTC(), nil

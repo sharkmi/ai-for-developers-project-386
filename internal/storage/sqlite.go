@@ -2,6 +2,7 @@ package storage
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -163,6 +164,21 @@ func (s *Storage) CreateMeetingType(req domain.MeetingTypeRequest) (domain.Meeti
 		return domain.MeetingType{}, fmt.Errorf("не удалось сохранить тип встречи: %w", err)
 	}
 	return domain.MeetingType(req), nil
+}
+
+// GetMeetingType возвращает тип встречи по id.
+func (s *Storage) GetMeetingType(id string) (domain.MeetingType, error) {
+	var mt domain.MeetingType
+	err := s.db.QueryRow(
+		`SELECT id, title, description, duration_minutes FROM meeting_types WHERE id = ?`, id,
+	).Scan(&mt.ID, &mt.Title, &mt.Description, &mt.DurationMinutes)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.MeetingType{}, domain.ErrMeetingTypeNotFound
+		}
+		return domain.MeetingType{}, fmt.Errorf("не удалось получить тип встречи: %w", err)
+	}
+	return mt, nil
 }
 
 // ListMeetingTypes возвращает все типы встреч, отсортированные по id.
