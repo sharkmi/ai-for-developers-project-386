@@ -1,51 +1,81 @@
-import { useCallback, useState } from 'react'
-import { ApiError, createBooking, fetchSlots, type Slot } from '../api'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import {
+  ApiError,
+  createBooking,
+  fetchMeetingTypes,
+  fetchSlots,
+  type MeetingType,
+  type Slot,
+} from '../api'
+import BookingSummary from '../components/BookingSummary'
 import Calendar from '../components/Calendar'
 import SlotList from '../components/SlotList'
+import { formatDate, formatTime, guestTimeZone, weekdayName } from '../time'
 
-const MONTHS = [
-  'января',
-  'февраля',
-  'марта',
-  'апреля',
-  'мая',
-  'июня',
-  'июля',
-  'августа',
-  'сентября',
-  'октября',
-  'ноября',
-  'декабря',
-]
+// BOOKING_WINDOW_DAYS — окно записи: 14 календарных дней, начиная с
+// сегодняшнего (решение D1). Сервер проверяет окно в поясе Владельца
+// и отклоняет дату вне окна; календарь строится по дню Гостя (пояс браузера).
+const BOOKING_WINDOW_DAYS = 14
 
-type Phase = 'choose' | 'confirm' | 'done'
+type Phase = 'type' | 'choose' | 'form' | 'done'
 
-function formatDate(date: string): string {
-  const [year, month, day] = date.split('-').map(Number)
-  if (!year || !month || !day) return date
-  return `${day} ${MONTHS[month - 1]} ${year} г.`
+// dateKey — ключ дня YYYY-MM-DD в локальном поясе.
+function dateKey(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
-function weekdayName(date: string): string {
-  const weekday = new Date(`${date}T00:00:00`).getDay()
-  const names = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота']
-  return names[weekday]
+// bookingWindow — окно записи [сегодня, сегодня + 13] для календаря.
+function bookingWindow(): { min: string; max: string } {
+  const start = new Date()
+  const end = new Date()
+  end.setDate(end.getDate() + (BOOKING_WINDOW_DAYS - 1))
+  return { min: dateKey(start), max: dateKey(end) }
 }
 
 export default function Booking() {
+  const [phase, setPhase] = useState<Phase>('type')
+  const [meetingTypes, setMeetingTypes] = useState<MeetingType[] | null>(null)
+  const [selectedType, setSelectedType] = useState<MeetingType | null>(null)
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
-  const [selectedTime, setSelectedTime] = useState<string | null>(null)
+  // Момент начала выбранного слота — RFC3339 в UTC.
+  const [selectedStart, setSelectedStart] = useState<string | null>(null)
   const [slots, setSlots] = useState<Slot[] | null>(null)
+  // Часовой пояс Владельца из ответа API.
+  const [ownerTimeZone, setOwnerTimeZone] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [phase, setPhase] = useState<Phase>('choose')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  // Данные Гостя для формы брони: имя и email обязательны,
+  // комментарий необязателен (глоссарий: «Бронь»).
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [comment, setComment] = useState('')
 
-  const loadSlots = useCallback(async (date: string) => {
+  const windowRange = useMemo(() => bookingWindow(), [])
+
+  useEffect(() => {
+    let cancelled = false
+    fetchMeetingTypes()
+      .then((data) => {
+        if (!cancelled) setMeetingTypes(data.meetingTypes)
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : 'Не удалось загрузить типы встреч')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const loadSlots = useCallback(async (date: string, meetingTypeId: string) => {
     setLoading(true)
     try {
-      const data = await fetchSlots(date)
+      const data = await fetchSlots(date, meetingTypeId)
       setSlots(data.slots)
+      setOwnerTimeZone(data.timeZone)
     } catch (e) {
       setSlots(null)
       setError(e instanceof Error ? e.message : 'Не удалось загрузить слоты')
@@ -54,35 +84,54 @@ export default function Booking() {
     }
   }, [])
 
-  const handleSelectDate = (date: string) => {
-    setSelectedDate(date)
-    setSelectedTime(null)
+  const handleSelectType = (meetingType: MeetingType) => {
+    setSelectedType(meetingType)
+    setSelectedDate(null)
+    setSelectedStart(null)
+    setSlots(null)
+    setOwnerTimeZone(null)
     setPhase('choose')
     setError(null)
-    void loadSlots(date)
   }
 
-  const handleSelectTime = (time: string) => {
-    setSelectedTime(time)
-    setPhase('confirm')
+  const handleSelectDate = (date: string) => {
+    if (!selectedType) return
+    setSelectedDate(date)
+    setSelectedStart(null)
+    setPhase('choose')
+    setError(null)
+    void loadSlots(date, selectedType.id)
+  }
+
+  const handleSelectStart = (start: string) => {
+    setSelectedStart(start)
+    setPhase('form')
     setError(null)
   }
 
-  const handleConfirm = async () => {
-    if (!selectedDate || !selectedTime) return
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!selectedDate || !selectedStart || !selectedType) return
     setSubmitting(true)
     setError(null)
     try {
-      await createBooking({ date: selectedDate, time: selectedTime })
+      await createBooking({
+        date: selectedDate,
+        start: selectedStart,
+        meetingTypeId: selectedType.id,
+        name,
+        email,
+        comment,
+      })
       setPhase('done')
       // Обновляем список: забронированный слот становится занятым.
-      await loadSlots(selectedDate)
+      await loadSlots(selectedDate, selectedType.id)
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         setError('Этот слот уже заняли. Выберите другой.')
-        setSelectedTime(null)
+        setSelectedStart(null)
         setPhase('choose')
-        await loadSlots(selectedDate)
+        await loadSlots(selectedDate, selectedType.id)
       } else {
         setError(e instanceof Error ? e.message : 'Не удалось создать бронь')
       }
@@ -91,78 +140,121 @@ export default function Booking() {
     }
   }
 
+  if (phase === 'type') {
+    return (
+      <section>
+        <h1>Запись на звонок</h1>
+        <div className="card panel">
+          <h2>Выберите тип встречи</h2>
+          {error && <p className="error">{error}</p>}
+          {!meetingTypes ? (
+            <p className="hint">Загрузка…</p>
+          ) : meetingTypes.length === 0 ? (
+            <p className="hint">Пока нет типов встреч.</p>
+          ) : (
+            <ul className="meeting-types">
+              {meetingTypes.map((t) => (
+                <li key={t.id} className="card meeting-type">
+                  <h3>{t.title}</h3>
+                  <p>{t.description}</p>
+                  <p className="hint">Длительность: {t.durationMinutes} мин</p>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="button primary"
+                      onClick={() => handleSelectType(t)}
+                    >
+                      Выбрать
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section>
       <h1>Запись на звонок</h1>
       <div className="booking-grid">
         <div className="card panel">
-          {phase === 'done' && selectedDate && selectedTime ? (
+          {phase === 'done' && selectedType && selectedDate && selectedStart ? (
             <div className="phase">
               <h2>Бронь подтверждена. До встречи!</h2>
-              <dl className="summary">
-                <div>
-                  <dt>Выбранная дата</dt>
-                  <dd>
-                    {formatDate(selectedDate)},<br />
-                    {weekdayName(selectedDate)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Выбранное время</dt>
-                  <dd>{selectedTime}</dd>
-                </div>
-                <div>
-                  <dt>Длительности в дне</dt>
-                  <dd>30 мин</dd>
-                </div>
-              </dl>
+              <BookingSummary meetingType={selectedType} date={selectedDate} start={selectedStart} />
             </div>
-          ) : phase === 'confirm' && selectedDate && selectedTime ? (
+          ) : phase === 'form' && selectedType && selectedDate && selectedStart ? (
             <div className="phase">
-              <h2>Подтверждение записи</h2>
-              <dl className="summary">
-                <div>
-                  <dt>Выбранная дата</dt>
-                  <dd>
-                    {formatDate(selectedDate)},<br />
-                    {weekdayName(selectedDate)}
-                  </dd>
+              <h2>Данные для брони</h2>
+              <BookingSummary meetingType={selectedType} date={selectedDate} start={selectedStart} />
+              <form className="owner-form" onSubmit={handleSubmit}>
+                <div className="field">
+                  <label htmlFor="booking-name">Имя</label>
+                  <input
+                    id="booking-name"
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                  />
                 </div>
-                <div>
-                  <dt>Выбранное время</dt>
-                  <dd>{selectedTime}</dd>
+                <div className="field">
+                  <label htmlFor="booking-email">Email</label>
+                  <input
+                    id="booking-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                  />
                 </div>
-                <div>
-                  <dt>Статус</dt>
-                  <dd>Свободно</dd>
+                <div className="field">
+                  <label htmlFor="booking-comment">Комментарий</label>
+                  <textarea
+                    id="booking-comment"
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                  />
                 </div>
-                <div>
-                  <dt>Длительности в дне</dt>
-                  <dd>30 мин</dd>
+                {error && <p className="error">{error}</p>}
+                <div className="actions">
+                  <button
+                    type="submit"
+                    className="button primary"
+                    disabled={submitting}
+                  >
+                    {submitting ? 'Брониров…' : 'Забронировать'}
+                  </button>
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => {
+                      setSelectedStart(null)
+                      setPhase('choose')
+                    }}
+                  >
+                    Изменить
+                  </button>
                 </div>
-              </dl>
-              <div className="actions">
-                <button
-                  type="button"
-                  className="button primary"
-                  onClick={handleConfirm}
-                  disabled={submitting}
-                >
-                  {submitting ? 'Подтверждаем…' : 'Подтвердить запись'}
-                </button>
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => setPhase('choose')}
-                >
-                  Изменить
-                </button>
-              </div>
+              </form>
             </div>
           ) : (
             <div className="phase">
               <h2>Информация</h2>
               <dl className="summary">
+                <div>
+                  <dt>Тип встречи</dt>
+                  <dd>{selectedType ? selectedType.title : 'Тип не выбран'}</dd>
+                </div>
+                <div>
+                  <dt>Длительность</dt>
+                  <dd>
+                    {selectedType ? `${selectedType.durationMinutes} мин` : '—'}
+                  </dd>
+                </div>
                 <div>
                   <dt>Выбранная дата</dt>
                   <dd>
@@ -173,34 +265,46 @@ export default function Booking() {
                 </div>
                 <div>
                   <dt>Выбранное время</dt>
-                  <dd>{selectedTime ?? 'Время не выбрано'}</dd>
-                </div>
-                <div>
-                  <dt>Длительности в дне</dt>
-                  <dd>30 мин</dd>
+                  <dd>{selectedStart ? formatTime(selectedStart) : 'Время не выбрано'}</dd>
                 </div>
               </dl>
               <p className="hint">
                 Выберите дату в календаре, а затем свободный слот.
               </p>
+              {selectedType && (
+                <div className="actions">
+                  <button type="button" className="button" onClick={() => setPhase('type')}>
+                    Изменить тип
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
 
         <div className="card panel">
           <h2>Календарь</h2>
-          <Calendar selected={selectedDate} onSelect={handleSelectDate} />
+          <Calendar
+            selected={selectedDate}
+            onSelect={handleSelectDate}
+            minDate={windowRange.min}
+            maxDate={windowRange.max}
+          />
         </div>
 
         <div className="card panel">
           <h2>Статус слотов</h2>
-          {error && <p className="error">{error}</p>}
+          {phase !== 'form' && error && <p className="error">{error}</p>}
           <SlotList
             slots={slots}
             loading={loading}
-            selected={selectedTime}
-            onSelect={handleSelectTime}
+            selected={selectedStart}
+            onSelect={handleSelectStart}
           />
+          <p className="hint">
+            Время показано в вашем часовом поясе: {guestTimeZone()}.
+            {ownerTimeZone ? ` Часовой пояс Владельца: ${ownerTimeZone}.` : ''}
+          </p>
         </div>
       </div>
     </section>

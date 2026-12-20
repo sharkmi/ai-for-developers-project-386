@@ -303,7 +303,7 @@ h2 {
   font-weight: 600;
 }
 
-.calendar-day.past {
+.calendar-day.outside {
   color: #d1d5db;
   cursor: default;
 }
@@ -343,7 +343,8 @@ h2 {
   background: #eef2ff;
 }
 
-.slot.taken {
+.slot.taken,
+.slot.past {
   color: #9ca3af;
   cursor: default;
   background: #f9fafb;
@@ -354,7 +355,8 @@ h2 {
   color: #16a34a;
 }
 
-.slot.taken .slot-status {
+.slot.taken .slot-status,
+.slot.past .slot-status {
   color: #9ca3af;
 }
 
@@ -384,7 +386,78 @@ h2 {
   color: #4b5563;
 }
 
+.booking-type {
+  font-weight: 700;
+}
+
+.booking-status {
+  color: #4b5563;
+  font-size: 0.85rem;
+}
+
 .booking-created {
   color: #6b7280;
   font-size: 0.85rem;
+}
+
+.meeting-types {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 560px;
+}
+
+.meeting-type p {
+  margin: 0.15rem 0;
+}
+
+.owner-card {
+  max-width: 480px;
+}
+
+.owner-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.field label {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #4b5563;
+}
+
+.field input,
+.field textarea {
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.95rem;
+  font-family: inherit;
+  color: inherit;
+}
+
+.field input:focus,
+.field textarea:focus {
+  outline: 2px solid #4f46e5;
+  outline-offset: -1px;
+  border-color: #4f46e5;
+}
+
+.success {
+  color: #16a34a;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.9rem;
 }

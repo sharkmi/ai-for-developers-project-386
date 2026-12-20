@@ -1,36 +1,17 @@
 import { useEffect, useState } from 'react'
-import { fetchUpcoming, type Booking } from '../api'
+import { fetchUpcoming, type UpcomingBooking } from '../api'
+import { formatDateTime } from '../time'
 
-const MONTHS = [
-  'января',
-  'февраля',
-  'марта',
-  'апреля',
-  'мая',
-  'июня',
-  'июля',
-  'августа',
-  'сентября',
-  'октября',
-  'ноября',
-  'декабря',
-]
-
-function formatCreatedAt(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  const day = date.getDate()
-  const month = MONTHS[date.getMonth()]
-  const year = date.getFullYear()
-  const time = date.toLocaleTimeString('ru-RU', {
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-  return `${day} ${month} ${year}, ${time}`
+// Подписи статусов броней — канонические термины глоссария: «предстоящая»
+// (Upcoming) и «завершена» (Completed, присваивается автоматически
+// прошедшим броням).
+const STATUS_LABELS: Record<UpcomingBooking['status'], string> = {
+  upcoming: 'Предстоящая',
+  completed: 'Завершена',
 }
 
 export default function Upcoming() {
-  const [bookings, setBookings] = useState<Booking[] | null>(null)
+  const [bookings, setBookings] = useState<UpcomingBooking[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -61,10 +42,12 @@ export default function Upcoming() {
         <ul className="bookings">
           {bookings.map((b) => (
             <li key={b.id} className="card booking">
+              <p className="booking-type">{b.meetingType.title}</p>
+              <p className="booking-status">{STATUS_LABELS[b.status]}</p>
               <p className="booking-name">{b.userName}</p>
               <p className="booking-email">{b.userEmail}</p>
-              <p>Слот: {b.date}-{b.time}</p>
-              <p className="booking-created">Создано: {formatCreatedAt(b.createdAt)}</p>
+              <p>Слот: {formatDateTime(b.startAt)}</p>
+              <p className="booking-created">Создано: {formatDateTime(b.createdAt)}</p>
             </li>
           ))}
         </ul>
