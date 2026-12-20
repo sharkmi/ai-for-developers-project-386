@@ -19,13 +19,16 @@ type Storage struct {
 
 // Момент начала брони хранится в UTC (ADR 0001); UNIQUE по нормализованному
 // моменту делает двойную бронь одного и того же времени невозможной.
+// Бронь связывается с Типом встречи и может содержать комментарий Гостя.
 const schema = `
 CREATE TABLE IF NOT EXISTS bookings (
-	id         INTEGER PRIMARY KEY AUTOINCREMENT,
-	user_name  TEXT NOT NULL,
-	user_email TEXT NOT NULL,
-	start_at   TEXT NOT NULL UNIQUE,
-	created_at TEXT NOT NULL
+	id              INTEGER PRIMARY KEY AUTOINCREMENT,
+	meeting_type_id TEXT NOT NULL REFERENCES meeting_types(id),
+	user_name       TEXT NOT NULL,
+	user_email      TEXT NOT NULL,
+	comment         TEXT NOT NULL DEFAULT '',
+	start_at        TEXT NOT NULL UNIQUE,
+	created_at      TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS meeting_types (
@@ -87,16 +90,16 @@ func (s *Storage) TakenTimes(date string, loc *time.Location) (map[string]bool, 
 	return taken, nil
 }
 
-// Create сохраняет бронь: момент начала хранится в UTC (ADR 0001).
-// Занятый слот отклоняется уникальным индексом, поэтому гонка при
-// одновременных запросах невозможна.
+// Create сохраняет бронь: момент начала хранится в UTC (ADR 0001),
+// бронь ссылается на тип встречи. Занятый момент отклоняется уникальным
+// индексом, поэтому гонка при одновременных запросах невозможна.
 func (s *Storage) Create(req domain.BookingRequest, start time.Time, now time.Time) (domain.Booking, error) {
 	startAt := start.UTC().Format(time.RFC3339)
 	createdAt := now.UTC().Format(time.RFC3339)
 	res, err := s.db.Exec(
-		`INSERT INTO bookings (user_name, user_email, start_at, created_at)
-		 VALUES (?, ?, ?, ?)`,
-		req.Name, req.Email, startAt, createdAt,
+		`INSERT INTO bookings (meeting_type_id, user_name, user_email, comment, start_at, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		req.MeetingTypeID, req.Name, req.Email, req.Comment, startAt, createdAt,
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -110,18 +113,20 @@ func (s *Storage) Create(req domain.BookingRequest, start time.Time, now time.Ti
 		return domain.Booking{}, fmt.Errorf("не удалось определить id брони: %w", err)
 	}
 	return domain.Booking{
-		ID:        id,
-		UserName:  req.Name,
-		UserEmail: req.Email,
-		StartAt:   startAt,
-		CreatedAt: createdAt,
+		ID:            id,
+		MeetingTypeID: req.MeetingTypeID,
+		UserName:      req.Name,
+		UserEmail:     req.Email,
+		Comment:       req.Comment,
+		StartAt:       startAt,
+		CreatedAt:     createdAt,
 	}, nil
 }
 
 // ListUpcoming возвращает все брони, отсортированные по моменту начала.
 func (s *Storage) ListUpcoming() ([]domain.Booking, error) {
 	rows, err := s.db.Query(
-		`SELECT id, user_name, user_email, start_at, created_at
+		`SELECT id, meeting_type_id, user_name, user_email, comment, start_at, created_at
 		 FROM bookings
 		 ORDER BY start_at`,
 	)
@@ -133,7 +138,7 @@ func (s *Storage) ListUpcoming() ([]domain.Booking, error) {
 	var bookings []domain.Booking
 	for rows.Next() {
 		var b domain.Booking
-		if err := rows.Scan(&b.ID, &b.UserName, &b.UserEmail, &b.StartAt, &b.CreatedAt); err != nil {
+		if err := rows.Scan(&b.ID, &b.MeetingTypeID, &b.UserName, &b.UserEmail, &b.Comment, &b.StartAt, &b.CreatedAt); err != nil {
 			return nil, fmt.Errorf("не удалось прочитать бронь: %w", err)
 		}
 		bookings = append(bookings, b)

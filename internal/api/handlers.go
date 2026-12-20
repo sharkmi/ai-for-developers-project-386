@@ -91,17 +91,22 @@ type bookingError struct {
 	Error string `json:"error"`
 }
 
-// HandleCreateBooking создаёт бронь на слот.
-// POST /api/bookings {"date":"2026-03-28","start":"2026-03-28T06:00:00Z","name":"...","email":"..."}
+// HandleCreateBooking создаёт бронь на слот выбранного типа встречи.
+// POST /api/bookings
+// {"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro",
+//
+//	"name":"Иван","email":"ivan@example.com","comment":"..."}
+//
 // Дата — день Владельца из окна записи (решение D1), start — момент начала
-// слота в RFC3339. Имя и email необязательны: без них создаётся
-// демо-пользователь.
+// слота в RFC3339. Имя и email обязательны (механизм демо-пользователя
+// отменён), комментарий необязателен.
 func (s *Server) HandleCreateBooking(w http.ResponseWriter, r *http.Request) {
 	var req domain.BookingRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "некорректный JSON в теле запроса")
 		return
 	}
+	req = req.Normalize()
 	if err := req.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -111,7 +116,17 @@ func (s *Server) HandleCreateBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	start, err := domain.BookingStart(req.Date, req.Start, s.ownerLoc)
+	meetingType, err := s.storage.GetMeetingType(req.MeetingTypeID)
+	if err != nil {
+		if errors.Is(err, domain.ErrMeetingTypeNotFound) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
+		return
+	}
+
+	start, err := domain.BookingStart(req.Date, req.Start, meetingType.DurationMinutes, s.ownerLoc)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -123,7 +138,6 @@ func (s *Server) HandleCreateBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req = req.Normalize(now)
 	booking, err := s.storage.Create(req, start, now)
 	if err != nil {
 		if errors.Is(err, domain.ErrSlotTaken) {

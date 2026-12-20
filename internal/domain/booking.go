@@ -21,35 +21,47 @@ var (
 // (решение D1). Границы включительно: [сегодня, сегодня + BookingWindowDays - 1].
 const BookingWindowDays = 14
 
-// Booking — запись Гостя на звонок: момент начала (RFC3339 в UTC),
-// данные Гостя и момент создания.
+// Booking — запись Гостя на звонок: ссылка на Тип встречи, момент начала
+// (RFC3339 в UTC), данные Гостя, необязательный комментарий и момент создания.
 type Booking struct {
-	ID        int64  `json:"id"`
-	UserName  string `json:"userName"`
-	UserEmail string `json:"userEmail"`
-	StartAt   string `json:"startAt"`
-	CreatedAt string `json:"createdAt"`
+	ID            int64  `json:"id"`
+	MeetingTypeID string `json:"meetingTypeId"`
+	UserName      string `json:"userName"`
+	UserEmail     string `json:"userEmail"`
+	Comment       string `json:"comment"`
+	StartAt       string `json:"startAt"`
+	CreatedAt     string `json:"createdAt"`
 }
 
-// BookingRequest — данные брони из запроса: день Владельца и момент начала
-// слота в RFC3339; имя и email могут быть пустыми.
+// BookingRequest — данные брони из запроса: день Владельца, момент начала
+// слота в RFC3339, тип встречи, обязательные имя и email Гостя и
+// необязательный комментарий.
 type BookingRequest struct {
-	Date  string `json:"date"`
-	Start string `json:"start"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
+	Date          string `json:"date"`
+	Start         string `json:"start"`
+	MeetingTypeID string `json:"meetingTypeId"`
+	Name          string `json:"name"`
+	Email         string `json:"email"`
+	Comment       string `json:"comment"`
 }
 
-// Validate проверяет формат запроса на бронирование: дату и email.
+// Validate проверяет запрос на бронирование: дату, тип встречи и обязательные
+// имя и email Гостя (механизм демо-пользователя отменён).
 func (r BookingRequest) Validate() error {
 	if err := ValidateDate(r.Date); err != nil {
 		return err
 	}
-	if r.Email != "" {
-		addr, err := mail.ParseAddress(r.Email)
-		if err != nil || addr.Address != r.Email {
-			return fmt.Errorf("%w: некорректный email %q", ErrInvalidBooking, r.Email)
-		}
+	if strings.TrimSpace(r.MeetingTypeID) == "" {
+		return fmt.Errorf("%w: тип встречи не указан", ErrInvalidBooking)
+	}
+	if strings.TrimSpace(r.Name) == "" {
+		return fmt.Errorf("%w: имя обязательно", ErrInvalidBooking)
+	}
+	if strings.TrimSpace(r.Email) == "" {
+		return fmt.Errorf("%w: email обязателен", ErrInvalidBooking)
+	}
+	if addr, err := mail.ParseAddress(r.Email); err != nil || addr.Address != r.Email {
+		return fmt.Errorf("%w: некорректный email %q", ErrInvalidBooking, r.Email)
 	}
 	return nil
 }
@@ -84,57 +96,40 @@ func ValidateDateInWindow(date string, now time.Time, loc *time.Location) error 
 
 // BookingStart разбирает момент начала брони (RFC3339) и проверяет, что он
 // входит в сетку слотов дня Владельца: рабочие часы 09:00–18:00 в поясе
-// Владельца, шаг 30 минут, слот целиком помещается в рабочие часы.
+// Владельца, шаг стартов 30 минут, слот длительностью durationMinutes
+// (длительность Типа встречи) целиком помещается в рабочие часы.
 // Момент возвращается в UTC; один и тот же момент в разных зонах даёт
 // одно значение (исследование #3).
-func BookingStart(date, start string, loc *time.Location) (time.Time, error) {
+func BookingStart(date, start string, durationMinutes int, loc *time.Location) (time.Time, error) {
 	moment, err := time.Parse(time.RFC3339, start)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%w: момент начала %q должен быть в формате RFC3339", ErrInvalidBooking, start)
+	}
+	if durationMinutes <= 0 {
+		return time.Time{}, ErrInvalidDuration
 	}
 	winStart, winEnd, err := WindowForDay(date, loc)
 	if err != nil {
 		return time.Time{}, err
 	}
+	slotDuration := time.Duration(durationMinutes) * time.Minute
 	step := time.Duration(SlotStepMinutes) * time.Minute
-	// Момент — внутри полуоткрытого интервала рабочих часов и кратен шагу
-	// стартов от начала окна; слот целиком помещается в рабочие часы.
+	// Момент — внутри полуоткрытого интервала рабочих часов, кратен шагу
+	// стартов от начала окна, и слот целиком помещается в рабочие часы.
 	if moment.Before(winStart) || !moment.Before(winEnd) ||
 		moment.Sub(winStart)%step != 0 ||
-		moment.Add(step).After(winEnd) {
+		moment.Add(slotDuration).After(winEnd) {
 		return time.Time{}, fmt.Errorf("%w: %s", ErrUnknownSlot, start)
 	}
 	return moment.UTC(), nil
 }
 
-// GenerateDemoUser создаёт демо-пользователя на основе текущего времени.
-// Используется, когда бронь оформляется без имени и email.
-func GenerateDemoUser(now time.Time) (name, email string) {
-	id := now.UnixMilli()
-	return fmt.Sprintf("Demo User %d", id), fmt.Sprintf("demo-%d@example.com", id)
-}
-
-// Normalize подставляет демо-пользователя и нормализует пробелы.
-// Если имя и email не заданы, создаётся демо-пользователь; недостающее
-// поле дополняется из другого (имя из email или demo-email).
-func (r BookingRequest) Normalize(now time.Time) BookingRequest {
+// Normalize обрезает пробелы в полях запроса на бронирование.
+func (r BookingRequest) Normalize() BookingRequest {
+	r.MeetingTypeID = strings.TrimSpace(r.MeetingTypeID)
 	r.Name = strings.TrimSpace(r.Name)
 	r.Email = strings.TrimSpace(r.Email)
-	if r.Name == "" && r.Email == "" {
-		r.Name, r.Email = GenerateDemoUser(now)
-		return r
-	}
-	if r.Name == "" {
-		if at := strings.Index(r.Email, "@"); at > 0 {
-			r.Name = r.Email[:at]
-		} else {
-			r.Name = r.Email
-		}
-	}
-	if r.Email == "" {
-		_, email := GenerateDemoUser(now)
-		r.Email = email
-	}
+	r.Comment = strings.TrimSpace(r.Comment)
 	return r
 }
 

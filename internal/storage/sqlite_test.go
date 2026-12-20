@@ -29,16 +29,32 @@ func testLocation(t *testing.T) *time.Location {
 	return loc
 }
 
+// seedMeetingType создаёт тип встречи: бронь ссылается на тип, и схема
+// должна допускать бронь только на существующий тип.
+func seedMeetingType(t *testing.T, s *Storage, id string) {
+	t.Helper()
+	if _, err := s.CreateMeetingType(domain.MeetingTypeRequest{
+		ID:              id,
+		Title:           "Тип " + id,
+		DurationMinutes: 30,
+	}); err != nil {
+		t.Fatalf("не удалось создать тип встречи %q: %v", id, err)
+	}
+}
+
 func TestCreateAndList(t *testing.T) {
 	t.Parallel()
 	s := openTestStorage(t)
 	msk := testLocation(t)
+	seedMeetingType(t, s, "intro")
 
 	now := time.Date(2026, 3, 27, 12, 0, 0, 0, time.UTC)
 	// 09:00 MSK — 06:00Z; момент хранится в UTC (ADR 0001).
 	booking, err := s.Create(domain.BookingRequest{
-		Name:  "Demo User 1",
-		Email: "demo-1@example.com",
+		MeetingTypeID: "intro",
+		Name:          "Иван",
+		Email:         "ivan@example.com",
+		Comment:       "Позвоните за 10 минут",
 	}, time.Date(2026, 3, 28, 9, 0, 0, 0, msk), now)
 	if err != nil {
 		t.Fatalf("ошибка создания брони: %v", err)
@@ -52,10 +68,18 @@ func TestCreateAndList(t *testing.T) {
 	if booking.CreatedAt != now.UTC().Format(time.RFC3339) {
 		t.Errorf("неверное время создания: %s", booking.CreatedAt)
 	}
+	// Бронь содержит ссылку на тип встречи и комментарий.
+	if booking.MeetingTypeID != "intro" {
+		t.Errorf("ожидался тип встречи intro, получен %s", booking.MeetingTypeID)
+	}
+	if booking.Comment != "Позвоните за 10 минут" {
+		t.Errorf("ожидался комментарий, получен %q", booking.Comment)
+	}
 
 	_, err = s.Create(domain.BookingRequest{
-		Name:  "Demo User 2",
-		Email: "demo-2@example.com",
+		MeetingTypeID: "intro",
+		Name:          "Анна",
+		Email:         "anna@example.com",
 	}, time.Date(2026, 3, 28, 10, 0, 0, 0, msk), now)
 	if err != nil {
 		t.Fatalf("ошибка создания второй брони: %v", err)
@@ -71,21 +95,28 @@ func TestCreateAndList(t *testing.T) {
 	if bookings[0].StartAt != "2026-03-28T06:00:00Z" || bookings[1].StartAt != "2026-03-28T07:00:00Z" {
 		t.Errorf("брони отсортированы неверно: %v", bookings)
 	}
+	if bookings[0].MeetingTypeID != "intro" || bookings[0].Comment != "Позвоните за 10 минут" {
+		t.Errorf("список броней потерял тип или комментарий: %v", bookings[0])
+	}
+	if bookings[1].Comment != "" {
+		t.Errorf("ожидался пустой комментарий, получен %q", bookings[1].Comment)
+	}
 }
 
 func TestCreateDuplicateSlot(t *testing.T) {
 	t.Parallel()
 	s := openTestStorage(t)
 	msk := testLocation(t)
+	seedMeetingType(t, s, "intro")
 
 	now := time.Date(2026, 3, 27, 12, 0, 0, 0, time.UTC)
 	start := time.Date(2026, 3, 28, 9, 0, 0, 0, msk) // 09:00 MSK
-	if _, err := s.Create(domain.BookingRequest{}, start, now); err != nil {
+	if _, err := s.Create(domain.BookingRequest{MeetingTypeID: "intro"}, start, now); err != nil {
 		t.Fatalf("ошибка первой брони: %v", err)
 	}
 
 	// Тот же момент начала — конфликт (пересечения интервалов — отдельное правило).
-	_, err := s.Create(domain.BookingRequest{}, start, now.Add(time.Minute))
+	_, err := s.Create(domain.BookingRequest{MeetingTypeID: "intro"}, start, now.Add(time.Minute))
 	if !errors.Is(err, domain.ErrSlotTaken) {
 		t.Errorf("ожидался ErrSlotTaken, получено: %v", err)
 	}
@@ -98,13 +129,14 @@ func TestCreateDuplicateMomentDifferentZone(t *testing.T) {
 	t.Parallel()
 	s := openTestStorage(t)
 	msk := testLocation(t)
+	seedMeetingType(t, s, "intro")
 
 	now := time.Date(2026, 3, 27, 12, 0, 0, 0, time.UTC)
 	// 06:00Z и 09:00 MSK — один и тот же момент в разных зонах.
-	if _, err := s.Create(domain.BookingRequest{}, time.Date(2026, 3, 28, 6, 0, 0, 0, time.UTC), now); err != nil {
+	if _, err := s.Create(domain.BookingRequest{MeetingTypeID: "intro"}, time.Date(2026, 3, 28, 6, 0, 0, 0, time.UTC), now); err != nil {
 		t.Fatalf("ошибка первой брони: %v", err)
 	}
-	_, err := s.Create(domain.BookingRequest{}, time.Date(2026, 3, 28, 9, 0, 0, 0, msk), now)
+	_, err := s.Create(domain.BookingRequest{MeetingTypeID: "intro"}, time.Date(2026, 3, 28, 9, 0, 0, 0, msk), now)
 	if !errors.Is(err, domain.ErrSlotTaken) {
 		t.Errorf("ожидался ErrSlotTaken для того же момента из другой зоны, получено: %v", err)
 	}
@@ -114,18 +146,19 @@ func TestTakenTimes(t *testing.T) {
 	t.Parallel()
 	s := openTestStorage(t)
 	msk := testLocation(t)
+	seedMeetingType(t, s, "intro")
 
 	now := time.Date(2026, 3, 27, 12, 0, 0, 0, time.UTC)
 	for _, start := range []time.Time{
 		time.Date(2026, 3, 28, 9, 0, 0, 0, msk),   // 09:00 MSK
 		time.Date(2026, 3, 28, 11, 30, 0, 0, msk), // 11:30 MSK
 	} {
-		if _, err := s.Create(domain.BookingRequest{}, start, now); err != nil {
+		if _, err := s.Create(domain.BookingRequest{MeetingTypeID: "intro"}, start, now); err != nil {
 			t.Fatalf("ошибка создания брони на %s: %v", start, err)
 		}
 	}
 	// Другой день не должен влиять на выборку.
-	if _, err := s.Create(domain.BookingRequest{}, time.Date(2026, 3, 29, 9, 0, 0, 0, msk), now); err != nil {
+	if _, err := s.Create(domain.BookingRequest{MeetingTypeID: "intro"}, time.Date(2026, 3, 29, 9, 0, 0, 0, msk), now); err != nil {
 		t.Fatalf("ошибка создания брони на другой день: %v", err)
 	}
 
@@ -165,14 +198,34 @@ func TestOpenInvalidPath(t *testing.T) {
 	}
 }
 
+func TestGetMeetingType(t *testing.T) {
+	t.Parallel()
+	s := openTestStorage(t)
+	seedMeetingType(t, s, "intro")
+
+	mt, err := s.GetMeetingType("intro")
+	if err != nil {
+		t.Fatalf("ошибка получения типа встречи: %v", err)
+	}
+	if mt.ID != "intro" || mt.Title != "Тип intro" || mt.DurationMinutes != 30 {
+		t.Errorf("неверные поля типа: %+v", mt)
+	}
+
+	_, err = s.GetMeetingType("nope")
+	if !errors.Is(err, domain.ErrMeetingTypeNotFound) {
+		t.Errorf("ожидался ErrMeetingTypeNotFound, получено: %v", err)
+	}
+}
+
 func TestOperationsAfterClose(t *testing.T) {
 	t.Parallel()
 	s := openTestStorage(t)
 	msk := testLocation(t)
+	seedMeetingType(t, s, "intro")
 
 	now := time.Date(2026, 3, 27, 12, 0, 0, 0, time.UTC)
 	start := time.Date(2026, 3, 28, 9, 0, 0, 0, msk)
-	if _, err := s.Create(domain.BookingRequest{}, start, now); err != nil {
+	if _, err := s.Create(domain.BookingRequest{MeetingTypeID: "intro"}, start, now); err != nil {
 		t.Fatalf("ошибка создания брони: %v", err)
 	}
 	if err := s.Close(); err != nil {
@@ -183,7 +236,10 @@ func TestOperationsAfterClose(t *testing.T) {
 	if _, err := s.TakenTimes("2026-03-28", msk); err == nil {
 		t.Error("ожидалась ошибка выборки слотов после закрытия базы")
 	}
-	if _, err := s.Create(domain.BookingRequest{}, start.Add(time.Hour), now); err == nil {
+	if _, err := s.GetMeetingType("intro"); err == nil {
+		t.Error("ожидалась ошибка чтения типа после закрытия базы")
+	}
+	if _, err := s.Create(domain.BookingRequest{MeetingTypeID: "intro"}, start.Add(time.Hour), now); err == nil {
 		t.Error("ожидалась ошибка сохранения после закрытия базы")
 	}
 	if _, err := s.ListUpcoming(); err == nil {

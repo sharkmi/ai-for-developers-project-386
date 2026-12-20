@@ -235,8 +235,9 @@ func TestHandleSlotsUnknownMeetingType(t *testing.T) {
 func TestHandleCreateBookingOutsideWindow(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
 
-	rec := postBooking(t, mux, `{"date":"2026-04-10","start":"2026-04-10T06:00:00Z"}`)
+	rec := postBooking(t, mux, `{"date":"2026-04-10","start":"2026-04-10T06:00:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
@@ -256,7 +257,7 @@ func TestHandleSlotsTaken(t *testing.T) {
 	createMeetingType(t, mux, "intro", 30)
 
 	// Бронь на 09:00 MSK — 06:00Z.
-	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z"}`)
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
 	}
@@ -342,12 +343,15 @@ func TestHandleSlotsDST(t *testing.T) {
 	}
 }
 
+// TestHandleCreateBooking проверяет создание брони: имя и email обязательны
+// (механизм демо-пользователя отменён), бронь связывается с типом встречи,
+// комментарий необязателен.
 func TestHandleCreateBooking(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
 
-	// Без имени и email создаётся демо-пользователь.
-	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z"}`)
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
 	}
@@ -356,33 +360,113 @@ func TestHandleCreateBooking(t *testing.T) {
 		Booking domain.Booking `json:"booking"`
 	}
 	decode(t, rec, &payload)
-	if payload.Booking.UserName == "" {
-		t.Error("ожидалось имя демо-пользователя")
+	if payload.Booking.UserName != "Иван" || payload.Booking.UserEmail != "ivan@example.com" {
+		t.Errorf("данные брони возвращены неверно: %+v", payload.Booking)
+	}
+	// Бронь связывается с типом встречи.
+	if payload.Booking.MeetingTypeID != "intro" {
+		t.Errorf("ожидался тип встречи intro, получен %s", payload.Booking.MeetingTypeID)
 	}
 	// Момент брони — RFC3339 в UTC.
 	if payload.Booking.StartAt != "2026-03-28T06:00:00Z" {
 		t.Errorf("ожидался момент начала 06:00Z, получен %s", payload.Booking.StartAt)
 	}
+	// Комментарий необязателен: пустой возвращается пустым.
+	if payload.Booking.Comment != "" {
+		t.Errorf("ожидался пустой комментарий, получен %q", payload.Booking.Comment)
+	}
 
-	// Бронь с именем и email — поля возвращаются как переданы.
-	rec = postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T07:00:00Z","name":"Иван","email":"ivan@example.com"}`)
+	// Бронь с комментарием — комментарий возвращается как передан.
+	rec = postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T07:00:00Z","meetingTypeId":"intro","name":"Анна","email":"anna@example.com","comment":"Позвоните за 10 минут"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
 	}
 	decode(t, rec, &payload)
-	if payload.Booking.UserName != "Иван" || payload.Booking.UserEmail != "ivan@example.com" {
-		t.Errorf("данные брони возвращены неверно: %+v", payload.Booking)
+	if payload.Booking.Comment != "Позвоните за 10 минут" {
+		t.Errorf("комментарий не возвращён: %q", payload.Booking.Comment)
 	}
 	if payload.Booking.StartAt != "2026-03-28T07:00:00Z" {
 		t.Errorf("ожидался момент начала 07:00Z, получен %s", payload.Booking.StartAt)
 	}
 }
 
+// TestHandleCreateBookingRequiresGuest проверяет, что механизм
+// демо-пользователя отменён: бронь без имени или email отклоняется.
+func TestHandleCreateBookingRequiresGuest(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"имя отсутствует", `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","email":"ivan@example.com"}`},
+		{"email отсутствует", `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","name":"Иван"}`},
+		{"имя и email отсутствуют", `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := postBooking(t, mux, tt.body)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
+			}
+			var payload bookingError
+			decode(t, rec, &payload)
+			if payload.Error == "" {
+				t.Error("ожидалось сообщение об ошибке в ответе")
+			}
+		})
+	}
+}
+
+// TestHandleCreateBookingUnknownMeetingType проверяет, что бронь на
+// несуществующий тип встречи отклоняется.
+func TestHandleCreateBookingUnknownMeetingType(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
+
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"nope","name":"Иван","email":"ivan@example.com"}`)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload bookingError
+	decode(t, rec, &payload)
+	if !strings.Contains(payload.Error, "не найден") {
+		t.Errorf("в сообщении нет указания на тип встречи: %q", payload.Error)
+	}
+}
+
+// TestHandleCreateBookingDurationFit проверяет, что слот брони целиком
+// помещается в рабочие часы для длительности типа: для типа 60 минут старт
+// 17:30 MSK не проходит (закончился бы в 18:30), а 17:00 MSK — проходит.
+func TestHandleCreateBookingDurationFit(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "deep", 60)
+
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T14:30:00Z","meetingTypeId":"deep","name":"Иван","email":"ivan@example.com"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("старт 17:30 MSK при типе 60 минут: ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T14:00:00Z","meetingTypeId":"deep","name":"Иван","email":"ivan@example.com"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("старт 17:00 MSK при типе 60 минут: ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestHandleCreateBookingConflict(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
 
-	body := `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z"}`
+	body := `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`
 	for i, wantStatus := range []int{http.StatusCreated, http.StatusConflict} {
 		rec := postBooking(t, mux, body)
 		if rec.Code != wantStatus {
@@ -396,9 +480,10 @@ func TestHandleCreateBookingConflict(t *testing.T) {
 func TestHandleCreateBookingSameMomentDifferentZone(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
 
 	// 09:00 MSK в записи со смещением.
-	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T09:00:00+03:00"}`)
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T09:00:00+03:00","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
 	}
@@ -411,7 +496,7 @@ func TestHandleCreateBookingSameMomentDifferentZone(t *testing.T) {
 	}
 
 	// Тот же момент в виде «Z» — конфликт.
-	rec = postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z"}`)
+	rec = postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","name":"Анна","email":"anna@example.com"}`)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("ожидался 409, получен %d: %s", rec.Code, rec.Body.String())
 	}
@@ -420,15 +505,16 @@ func TestHandleCreateBookingSameMomentDifferentZone(t *testing.T) {
 func TestHandleCreateBookingPastSlot(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
 
 	// Тестовое «сейчас» — 2026-03-27T12:00:00Z; слот 09:00 MSK (06:00Z) уже прошёл.
-	rec := postBooking(t, mux, `{"date":"2026-03-27","start":"2026-03-27T06:00:00Z"}`)
+	rec := postBooking(t, mux, `{"date":"2026-03-27","start":"2026-03-27T06:00:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// Слот того же дня позже «сейчас» — 15:30 MSK (12:30Z) — доступен.
-	rec = postBooking(t, mux, `{"date":"2026-03-27","start":"2026-03-27T12:30:00Z"}`)
+	rec = postBooking(t, mux, `{"date":"2026-03-27","start":"2026-03-27T12:30:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
 	}
@@ -453,16 +539,17 @@ func TestHandleCreateBookingValidation(t *testing.T) {
 		name string
 		body string
 	}{
-		{"битая дата", `{"date":"28.03.2026","start":"2026-03-28T06:00:00Z"}`},
-		{"дата отсутствует", `{"start":"2026-03-28T06:00:00Z"}`},
-		{"битый момент", `{"date":"2026-03-28","start":"nine"}`},
-		{"момент без зоны", `{"date":"2026-03-28","start":"2026-03-28T06:00:00"}`},
-		{"плохой email", `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","email":"not-an-email"}`},
+		{"битая дата", `{"date":"28.03.2026","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`},
+		{"дата отсутствует", `{"start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`},
+		{"битый момент", `{"date":"2026-03-28","start":"nine","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`},
+		{"момент без зоны", `{"date":"2026-03-28","start":"2026-03-28T06:00:00","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`},
+		{"плохой email", `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","name":"Иван","email":"not-an-email"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			_, mux := newTestServer(t)
+			createMeetingType(t, mux, "intro", 30)
 
 			rec := postBooking(t, mux, tt.body)
 
@@ -525,8 +612,9 @@ func TestHandleCreateBookingDayBoundaries(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			_, mux := newTestServer(t)
+			createMeetingType(t, mux, "intro", 30)
 
-			body := `{"date":"` + tt.date + `","start":"` + tt.start + `"}`
+			body := `{"date":"` + tt.date + `","start":"` + tt.start + `","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`
 			rec := postBooking(t, mux, body)
 
 			if rec.Code != tt.wantStatus {
@@ -550,15 +638,16 @@ func TestHandleCreateBookingDayBoundaryDST(t *testing.T) {
 	}
 	server.ownerLoc = ny
 	server.now = func() time.Time { return time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC) }
+	createMeetingType(t, mux, "intro", 30)
 
 	// 03:00Z 1 ноября — 31 октября 23:00 EDT: день Владельца не тот.
-	rec := postBooking(t, mux, `{"date":"2026-11-01","start":"2026-11-01T03:00:00Z"}`)
+	rec := postBooking(t, mux, `{"date":"2026-11-01","start":"2026-11-01T03:00:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// 14:00Z 1 ноября — 09:00 EST: первый слот дня Владельца.
-	rec = postBooking(t, mux, `{"date":"2026-11-01","start":"2026-11-01T14:00:00Z"}`)
+	rec = postBooking(t, mux, `{"date":"2026-11-01","start":"2026-11-01T14:00:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("ожидался 201, получен %d: %s", rec.Code, rec.Body.String())
 	}
@@ -567,9 +656,10 @@ func TestHandleCreateBookingDayBoundaryDST(t *testing.T) {
 func TestHandleUpcoming(t *testing.T) {
 	t.Parallel()
 	_, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
 
 	for _, start := range []string{"2026-03-28T06:00:00Z", "2026-03-28T07:00:00Z"} {
-		body := `{"date":"2026-03-28","start":"` + start + `"}`
+		body := `{"date":"2026-03-28","start":"` + start + `","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com","comment":"Комментарий"}`
 		rec := postBooking(t, mux, body)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("ожидался 201, получен %d", rec.Code)
@@ -593,6 +683,15 @@ func TestHandleUpcoming(t *testing.T) {
 	}
 	if payload.Bookings[0].StartAt != "2026-03-28T06:00:00Z" {
 		t.Errorf("брони отсортированы неверно: %v", payload.Bookings)
+	}
+	// Бронь содержит ссылку на тип встречи и комментарий.
+	for _, b := range payload.Bookings {
+		if b.MeetingTypeID != "intro" {
+			t.Errorf("ожидался тип встречи intro, получен %s", b.MeetingTypeID)
+		}
+		if b.Comment != "Комментарий" {
+			t.Errorf("ожидался комментарий, получен %q", b.Comment)
+		}
 	}
 }
 
@@ -631,12 +730,13 @@ func TestHandleSlotsStorageError(t *testing.T) {
 func TestHandleCreateBookingStorageError(t *testing.T) {
 	t.Parallel()
 	server, mux := newTestServer(t)
+	createMeetingType(t, mux, "intro", 30)
 	if err := server.storage.Close(); err != nil {
 		t.Fatalf("ошибка закрытия хранилища: %v", err)
 	}
 
 	// Тело валидно и слот будущий — запрос дойдёт до хранилища и упадёт.
-	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z"}`)
+	rec := postBooking(t, mux, `{"date":"2026-03-28","start":"2026-03-28T06:00:00Z","meetingTypeId":"intro","name":"Иван","email":"ivan@example.com"}`)
 
 	assertInternalError(t, rec)
 }

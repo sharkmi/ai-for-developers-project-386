@@ -9,26 +9,34 @@ import (
 func TestBookingRequestValidate(t *testing.T) {
 	t.Parallel()
 
-	valid := BookingRequest{Date: "2026-03-28", Start: "2026-03-28T06:00:00Z"}
+	valid := BookingRequest{
+		Date:          "2026-03-28",
+		Start:         "2026-03-28T06:00:00Z",
+		MeetingTypeID: "intro",
+		Name:          "Иван",
+		Email:         "ivan@example.com",
+	}
 	if err := valid.Validate(); err != nil {
 		t.Errorf("валидный запрос отклонён: %v", err)
 	}
 
-	withEmail := BookingRequest{
-		Date:  "2026-03-28",
-		Start: "2026-03-28T06:00:00Z",
-		Email: "user@example.com",
-	}
-	if err := withEmail.Validate(); err != nil {
-		t.Errorf("запрос с email отклонён: %v", err)
+	// Комментарий необязателен.
+	withComment := valid
+	withComment.Comment = "Позвоните за 10 минут"
+	if err := withComment.Validate(); err != nil {
+		t.Errorf("запрос с комментарием отклонён: %v", err)
 	}
 
 	tests := []struct {
 		name string
 		req  BookingRequest
 	}{
-		{"битая дата", BookingRequest{Date: "28.03.2026", Start: "2026-03-28T06:00:00Z"}},
-		{"плохой email", BookingRequest{Date: "2026-03-28", Start: "2026-03-28T06:00:00Z", Email: "not-an-email"}},
+		{"битая дата", BookingRequest{Date: "28.03.2026", Start: "2026-03-28T06:00:00Z", MeetingTypeID: "intro", Name: "Иван", Email: "ivan@example.com"}},
+		{"плохой email", BookingRequest{Date: "2026-03-28", Start: "2026-03-28T06:00:00Z", MeetingTypeID: "intro", Name: "Иван", Email: "not-an-email"}},
+		{"имя отсутствует", BookingRequest{Date: "2026-03-28", Start: "2026-03-28T06:00:00Z", MeetingTypeID: "intro", Email: "ivan@example.com"}},
+		{"имя из пробелов", BookingRequest{Date: "2026-03-28", Start: "2026-03-28T06:00:00Z", MeetingTypeID: "intro", Name: "   ", Email: "ivan@example.com"}},
+		{"email отсутствует", BookingRequest{Date: "2026-03-28", Start: "2026-03-28T06:00:00Z", MeetingTypeID: "intro", Name: "Иван"}},
+		{"тип встречи не указан", BookingRequest{Date: "2026-03-28", Start: "2026-03-28T06:00:00Z", Name: "Иван", Email: "ivan@example.com"}},
 	}
 	for _, tt := range tests {
 		if err := tt.req.Validate(); err == nil {
@@ -38,13 +46,14 @@ func TestBookingRequestValidate(t *testing.T) {
 }
 
 // TestBookingStart проверяет, что момент начала брони входит в сетку слотов
-// дня Владельца: рабочие часы 09:00–18:00, шаг 30 минут, слот целиком в окне.
+// дня Владельца: рабочие часы 09:00–18:00, шаг стартов 30 минут, слот
+// длительности типа целиком в окне.
 func TestBookingStart(t *testing.T) {
 	t.Parallel()
 	msk := testLocation(t, OwnerTimeZone)
 
 	// 09:00 MSK — первый слот дня.
-	start, err := BookingStart("2026-03-28", "2026-03-28T06:00:00Z", msk)
+	start, err := BookingStart("2026-03-28", "2026-03-28T06:00:00Z", 30, msk)
 	if err != nil {
 		t.Fatalf("валидный момент отклонён: %v", err)
 	}
@@ -53,7 +62,7 @@ func TestBookingStart(t *testing.T) {
 	}
 
 	// Тот же момент в другом смещении зоны — то же значение.
-	other, err := BookingStart("2026-03-28", "2026-03-28T09:00:00+03:00", msk)
+	other, err := BookingStart("2026-03-28", "2026-03-28T09:00:00+03:00", 30, msk)
 	if err != nil {
 		t.Fatalf("момент со смещением отклонён: %v", err)
 	}
@@ -62,92 +71,76 @@ func TestBookingStart(t *testing.T) {
 	}
 
 	// 17:30 MSK — последний слот дня: заканчивается ровно в 18:00.
-	if _, err := BookingStart("2026-03-28", "2026-03-28T14:30:00Z", msk); err != nil {
+	if _, err := BookingStart("2026-03-28", "2026-03-28T14:30:00Z", 30, msk); err != nil {
 		t.Errorf("последний слот отклонён: %v", err)
 	}
 
 	tests := []struct {
-		name  string
-		date  string
-		start string
-		want  error
+		name     string
+		date     string
+		start    string
+		duration int
+		want     error
 	}{
-		{"до начала рабочего дня", "2026-03-28", "2026-03-28T05:30:00Z", ErrUnknownSlot}, // 08:30 MSK
-		{"конец рабочего дня", "2026-03-28", "2026-03-28T15:00:00Z", ErrUnknownSlot},     // 18:00 MSK
-		{"не по сетке 30 минут", "2026-03-28", "2026-03-28T06:15:00Z", ErrUnknownSlot},   // 09:15 MSK
-		{"момент другого дня Владельца", "2026-03-28", "2026-03-27T06:00:00Z", ErrUnknownSlot},
-		{"битый момент", "2026-03-28", "nine", ErrInvalidBooking},
-		{"момент без зоны", "2026-03-28", "2026-03-28T06:00:00", ErrInvalidBooking},
+		{"до начала рабочего дня", "2026-03-28", "2026-03-28T05:30:00Z", 30, ErrUnknownSlot}, // 08:30 MSK
+		{"конец рабочего дня", "2026-03-28", "2026-03-28T15:00:00Z", 30, ErrUnknownSlot},     // 18:00 MSK
+		{"не по сетке 30 минут", "2026-03-28", "2026-03-28T06:15:00Z", 30, ErrUnknownSlot},   // 09:15 MSK
+		{"момент другого дня Владельца", "2026-03-28", "2026-03-27T06:00:00Z", 30, ErrUnknownSlot},
+		{"битый момент", "2026-03-28", "nine", 30, ErrInvalidBooking},
+		{"момент без зоны", "2026-03-28", "2026-03-28T06:00:00", 30, ErrInvalidBooking},
+		// Слот длительности типа должен целиком помещаться в рабочие часы.
+		{"тип 60 минут: 17:30 MSK не помещается", "2026-03-28", "2026-03-28T14:30:00Z", 60, ErrUnknownSlot},
+		{"тип 60 минут: 17:00 MSK заканчивается в 18:00", "2026-03-28", "2026-03-28T14:00:00Z", 60, nil},
+		{"тип 45 минут: 17:30 MSK не помещается", "2026-03-28", "2026-03-28T14:30:00Z", 45, ErrUnknownSlot},
 	}
 	for _, tt := range tests {
-		if _, err := BookingStart(tt.date, tt.start, msk); !errors.Is(err, tt.want) {
+		_, err := BookingStart(tt.date, tt.start, tt.duration, msk)
+		if tt.want == nil {
+			if err != nil {
+				t.Errorf("%s: валидный момент отклонён: %v", tt.name, err)
+			}
+			continue
+		}
+		if !errors.Is(err, tt.want) {
 			t.Errorf("%s: ожидалась ошибка %v, получено %v", tt.name, tt.want, err)
 		}
 	}
-}
 
-func TestGenerateDemoUser(t *testing.T) {
-	t.Parallel()
-
-	now := time.UnixMilli(1774622445303)
-	name, email := GenerateDemoUser(now)
-	if name != "Demo User 1774622445303" {
-		t.Errorf("неверное имя демо-пользователя: %q", name)
-	}
-	if email != "demo-1774622445303@example.com" {
-		t.Errorf("неверный email демо-пользователя: %q", email)
+	// Некорректная длительность отклоняется.
+	if _, err := BookingStart("2026-03-28", "2026-03-28T06:00:00Z", 0, msk); err == nil {
+		t.Error("ожидалась ошибка для нулевой длительности")
 	}
 }
 
+// TestNormalize проверяет, что Normalize обрезает пробелы в полях запроса
+// на бронирование. Демо-пользователь отменён: имя и email обязательны,
+// подстановки нет.
 func TestNormalize(t *testing.T) {
 	t.Parallel()
 
-	now := time.UnixMilli(1000)
-
-	// Пустые имя и email — создаётся демо-пользователь.
-	r := BookingRequest{Date: "2026-03-28", Start: "2026-03-28T06:00:00Z"}
-	r = r.Normalize(now)
-	if r.Name != "Demo User 1000" || r.Email != "demo-1000@example.com" {
-		t.Errorf("демо-пользователь не подставлен: %q %q", r.Name, r.Email)
-	}
-
-	// Только email — имя берётся из локальной части.
-	r = BookingRequest{Date: "2026-03-28", Start: "2026-03-28T06:00:00Z", Email: "ivan@example.com"}
-	r = r.Normalize(now)
-	if r.Name != "ivan" {
-		t.Errorf("ожидалось имя ivan, получено %q", r.Name)
-	}
-
-	// Только имя — добавляется demo-email.
-	r = BookingRequest{Date: "2026-03-28", Start: "2026-03-28T06:00:00Z", Name: "Иван"}
-	r = r.Normalize(now)
-	if r.Email != "demo-1000@example.com" {
-		t.Errorf("ожидался demo-email, получено %q", r.Email)
-	}
-}
-
-func TestNormalizeTrimsAndHandlesEmailWithoutAt(t *testing.T) {
-	t.Parallel()
-
-	now := time.UnixMilli(1000)
-
-	// Пробелы вокруг имени и email обрезаются.
 	r := BookingRequest{
-		Date:  "2026-03-28",
-		Start: "2026-03-28T06:00:00Z",
-		Name:  "  Иван ",
-		Email: " ivan@example.com ",
+		Date:          "2026-03-28",
+		Start:         "2026-03-28T06:00:00Z",
+		MeetingTypeID: "  intro  ",
+		Name:          "  Иван ",
+		Email:         " ivan@example.com ",
+		Comment:       "  Позвоните за 10 минут  ",
 	}
-	r = r.Normalize(now)
+	r = r.Normalize()
+	if r.MeetingTypeID != "intro" {
+		t.Errorf("пробелы вокруг id типа не обрезаны: %q", r.MeetingTypeID)
+	}
 	if r.Name != "Иван" || r.Email != "ivan@example.com" {
 		t.Errorf("пробелы не обрезаны: %q %q", r.Name, r.Email)
 	}
+	if r.Comment != "Позвоните за 10 минут" {
+		t.Errorf("пробелы вокруг комментария не обрезаны: %q", r.Comment)
+	}
 
-	// Email без @ — имя равно всему email.
-	r = BookingRequest{Date: "2026-03-28", Start: "2026-03-28T06:00:00Z", Email: "ivan"}
-	r = r.Normalize(now)
-	if r.Name != "ivan" {
-		t.Errorf("ожидалось имя ivan, получено %q", r.Name)
+	// Пустые поля остаются пустыми: подстановки демо-пользователя нет.
+	r = BookingRequest{}.Normalize()
+	if r.Name != "" || r.Email != "" || r.MeetingTypeID != "" {
+		t.Errorf("пустые поля не должны дополняться: %+v", r)
 	}
 }
 
