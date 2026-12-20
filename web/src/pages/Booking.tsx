@@ -33,10 +33,16 @@ function bookingWindow(): { min: string; max: string } {
   return { min: dateKey(start), max: dateKey(end) }
 }
 
-export default function Booking() {
-  const [phase, setPhase] = useState<Phase>('type')
+interface Props {
+  // Тип встречи, выбранный по публичной ссылке: фаза выбора типа
+  // пропускается, запись открывается сразу на выборе слота.
+  initialType?: MeetingType | null
+}
+
+export default function Booking({ initialType }: Props) {
+  const [phase, setPhase] = useState<Phase>(initialType ? 'choose' : 'type')
   const [meetingTypes, setMeetingTypes] = useState<MeetingType[] | null>(null)
-  const [selectedType, setSelectedType] = useState<MeetingType | null>(null)
+  const [selectedType, setSelectedType] = useState<MeetingType | null>(initialType ?? null)
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   // Момент начала выбранного слота — RFC3339 в UTC.
   const [selectedStart, setSelectedStart] = useState<string | null>(null)
