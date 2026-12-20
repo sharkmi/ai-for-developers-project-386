@@ -54,13 +54,18 @@
   (`web/vite.config.ts`).
 - Быстрая проверка типов фронтенда — `cd web && npm run typecheck` (`tsc -b`);
   в `npm run build` типы проверяются автоматически.
+- `contracts/` — контракт API на TypeSpec (требование программы курса, этап 1):
+  зависимости ставит `make contracts-install`, компиляция — `cd contracts && npm run
+  compile` (генерирует OpenAPI в `contracts/tsp-output/`). Сгенерированный
+  `openapi.yaml` хранится в репозитории как golden-файл контракта.
 
 ## Проверки и качество
 
 - `make check` — все проверки проекта (то же, что запускает CI): golangci-lint,
-  oxlint `--deny-warnings`, `tsc -b`, vitest (фронтенд-тесты), `go test ./...`,
-  typos, betterleaks (история коммитов) и govulncheck. Задачи `check`/`fix`
-  закреплены в `mise.toml`; `make check` = `mise run check` + `make vuln`.
+  oxlint `--deny-warnings`, `tsc -b`, vitest (фронтенд-тесты), компиляция контракта
+  TypeSpec (`cd contracts && npm run compile`), `go test ./...`, typos, betterleaks
+  (история коммитов) и govulncheck. Задачи `check`/`fix` закреплены в `mise.toml`;
+  `make check` = `mise run check` + `make vuln`.
 - `make fix` — безопасные автофиксы: `golangci-lint fmt`, `golangci-lint run --fix`,
   `oxlint --fix`.
 - `make vuln` — govulncheck отдельно (нужен интернет).

@@ -1,4 +1,4 @@
-.PHONY: build test lint run web-install web-build web-dev clean check fix vuln hooks
+.PHONY: build test lint run web-install web-build web-dev contracts-install clean check fix vuln hooks
 
 ## Собрать фронтенд и бинарник сервера
 build: web-build
@@ -19,6 +19,10 @@ run:
 ## Запустить фронтенд в режиме разработки (vite + прокси на :8080)
 web-dev:
 	cd web && npm run dev
+
+## Установить зависимости контрактов TypeSpec (каталог contracts/)
+contracts-install:
+	cd contracts && npm install --no-audit --no-fund
 
 ## Тесты Go
 test:

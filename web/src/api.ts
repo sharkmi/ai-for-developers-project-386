@@ -10,12 +10,12 @@ export interface Booking {
   id: number
   // Ссылка на Тип встречи, на который оформлена бронь.
   meetingTypeId: string
-  userName: string
-  userEmail: string
+  guestName: string
+  guestEmail: string
   // Комментарий Гостя (необязательный).
   comment: string
   // Момент начала брони — RFC3339 в UTC (ADR 0001).
-  startAt: string
+  start: string
   createdAt: string
 }
 

@@ -44,9 +44,9 @@ export default function Upcoming() {
             <li key={b.id} className="card booking">
               <p className="booking-type">{b.meetingType.title}</p>
               <p className="booking-status">{STATUS_LABELS[b.status]}</p>
-              <p className="booking-name">{b.userName}</p>
-              <p className="booking-email">{b.userEmail}</p>
-              <p>Слот: {formatDateTime(b.startAt)}</p>
+              <p className="booking-name">{b.guestName}</p>
+              <p className="booking-email">{b.guestEmail}</p>
+              <p>Слот: {formatDateTime(b.start)}</p>
               <p className="booking-created">Создано: {formatDateTime(b.createdAt)}</p>
             </li>
           ))}

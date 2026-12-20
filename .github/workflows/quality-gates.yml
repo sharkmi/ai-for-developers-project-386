@@ -37,6 +37,9 @@ jobs:
       - name: Установка зависимостей фронтенда
         run: cd web && npm ci
 
+      - name: Установка зависимостей контрактов TypeSpec
+        run: cd contracts && npm ci
+
       - name: make check
         run: make check
 
