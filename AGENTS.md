@@ -17,16 +17,24 @@
   golangci-lint 2.16.0, typos 1.53.0, hk 2.18.0, betterleaks 2.0.3.
   govulncheck v1.11.0 запускается через Makefile.
 
-Реализованы три эндпоинта API:
+Реализованы пять эндпоинтов API:
 
-- `GET /api/slots?date=YYYY-MM-DD` — сетка слотов дня в поясе Владельца
-  (09:00–18:00, шаг 30 мин) со статусами `available` / `taken`; слоты —
+- `GET /api/meeting-types` — публичный список типов встреч (id, название,
+  описание, длительность в минутах — поле `durationMinutes`);
+- `POST /api/meeting-types` — создание типа встречи (разделы Владельца,
+  без входа): `201`, занятый id — `409`, ошибка валидации — `400`;
+- `GET /api/slots?date=YYYY-MM-DD&id=<id типа>` — сетка слотов дня в поясе
+  Владельца (рабочие часы 09:00–18:00, шаг стартов 30 мин, длительность
+  слота — у выбранного типа) со статусами `available` / `taken`; день
+  вне окна записи `[сегодня, сегодня + 13]` (решение D1) — `400`; слоты —
   моменты RFC3339 в UTC, ответ подписывает часовой пояс Владельца;
-- `POST /api/bookings` — бронь `{"date","start","name","email"}`, где дата —
-  день Владельца, `start` — момент начала слота в RFC3339; имя и email
-  необязательны (без них создаётся демо-пользователь); ответ `201`, занятый
-  слот — `409`;
-- `GET /api/bookings/upcoming` — список предстоящих броней.
+- `POST /api/bookings` — бронь `{"date","start","meetingTypeId","name",
+  "email","comment"}`, где дата — день Владельца из окна записи, `start` —
+  момент начала слота в RFC3339; имя и email обязательны (механизм
+  демо-пользователя отменён), комментарий необязателен; ответ `201`,
+  занятый момент — `409`, ошибка валидации или дата вне окна — `400`;
+- `GET /api/bookings/upcoming` — список предстоящих броней со ссылкой
+  на тип встречи и комментарием.
 
 ## Сборка и запуск
 
@@ -75,25 +83,31 @@
   → статика `web.NewStaticHandler(web.Dist())` на `/`. Graceful shutdown
   по SIGINT/SIGTERM, `ReadHeaderTimeout` 5 с, middleware логирует каждый запрос.
 - `internal/domain` — чистая логика без зависимостей от API и хранилища
-  (контролирует depguard в `.golangci.yml`): сетка слотов 09:00–18:00 с шагом
-  30 минут в поясе Владельца (константы `DayStartHour`/`DayEndHour`/`SlotMinutes`
-  и `OwnerTimeZone` в `slot.go`), `WindowForDay`/`GenerateSlots`/`BookingStart`,
-  тип `Booking`, `BookingRequest.Validate`/`Normalize`
-  (демо-пользователь при пустых имени/email), `IsPast`, доменные ошибки
-  (`ErrSlotTaken`, `ErrPastSlot`, `ErrUnknownSlot`, `ErrInvalidBooking`).
+  (контролирует depguard в `.golangci.yml`): сетка слотов — рабочие часы
+  09:00–18:00 в поясе Владельца, шаг стартов 30 минут (константы
+  `DayStartHour`/`DayEndHour`/`SlotStepMinutes` и `OwnerTimeZone` в
+  `slot.go`), длительность слота задаёт Тип встречи; окно записи
+  `BookingWindowDays`/`ValidateDateInWindow` (решение D1), `WindowForDay`/
+  `GenerateSlots`/`BookingStart`, тип `MeetingType`, тип `Booking`,
+  `BookingRequest.Validate`/`Normalize` (имя и email обязательны),
+  `IsPast`, доменные ошибки (`ErrSlotTaken`, `ErrPastSlot`, `ErrUnknownSlot`,
+  `ErrInvalidBooking`, `ErrDateOutsideWindow`, `ErrMeetingTypeNotFound`).
 - `internal/storage` — SQLite: схема создаётся в `Open()`, миграций нет;
-  таблица `bookings` с `UNIQUE(start_at)` (момент начала брони в UTC) делает
-  двойную бронь одного момента невозможной (нарушение маппится в
-  `domain.ErrSlotTaken`); одно соединение (`MaxOpenConns(1)`); `start_at`
-  и `created_at` хранятся в UTC RFC3339.
+  таблицы `bookings` и `meeting_types`; бронь ссылается на тип встречи
+  (`meeting_type_id`) и может содержать комментарий (`comment`);
+  `UNIQUE(start_at)` (момент начала брони в UTC) делает двойную бронь
+  одного момента невозможной (нарушение маппится в
+  `domain.ErrSlotTaken`; правило интервалов — тикет #16); одно соединение
+  (`MaxOpenConns(1)`); `start_at` и `created_at` хранятся в UTC RFC3339.
 - `internal/api` — `Server` с хранилищем, подменяемыми функцией `now` и часовым
   поясом Владельца (в тестах задаются фиксированные время и пояс). Ответы —
-  JSON-конверты `{"slots":…}`, `{"booking":…}`, `{"bookings":…}`; ошибки —
-  `{"error": "…"}`.
+  JSON-конверты `{"slots":…}`, `{"booking":…}`, `{"bookings":…}`,
+  `{"meetingTypes":…}`, `{"meetingType":…}`; ошибки — `{"error": "…"}`.
 - `web/` — два пакета: `web` (корень, `embed.go`: встраивание + SPA-фолбэк
   на `index.html`) и приложение в `web/src/`. React без роутера: страницы
-  (`Home` — лендинг, `Booking` — фазы choose → confirm → done, `Upcoming`)
-  переключаются через `useState` в `App.tsx`; общие компоненты — `Calendar`,
+  (`Home` — лендинг, `Booking` — фазы type → choose → form → done,
+  `MeetingTypes`, `Upcoming`, `Owner`) переключаются через `useState`
+  в `App.tsx`; общие компоненты — `Calendar` (окно записи `minDate`/`maxDate`),
   `SlotList`; HTTP-клиент — `api.ts` с классом `ApiError`; форматирование
   моментов в поясе Гостя — `time.ts` (Intl).
 
@@ -133,7 +147,7 @@
 
 - Раздел «Сценарий бронирования» в README описывает целевой поток в духе Cal.com
   (типы встреч, расписание доступности, часовые пояса) — это роадмап, а не текущее
-  состояние. Реализованы только три эндпоинта, перечисленные выше.
+  состояние. Реализованы эндпоинты, перечисленные выше.
 - Целевой дизайн утверждён на дизайн-сессии 2026-12-20 и зафиксирован в
   репозитории: доменный язык — `GLOSSARY.md`, решения — `docs/adr/`
   (0001 — UTC вместо `time.Local`; 0002 — мультитенантность с регистрацией,
