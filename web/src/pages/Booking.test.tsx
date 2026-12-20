@@ -131,6 +131,25 @@ describe('Booking', () => {
     expect(todayButton?.disabled).toBe(false)
   })
 
+  it('имя и email обязательны, комментарий необязателен', async () => {
+    const fetchMock = mockApi()
+    render(<Booking />)
+
+    await reachBookingForm()
+
+    const nameInput = screen.getByLabelText('Имя')
+    const emailInput = screen.getByLabelText('Email')
+    const commentInput = screen.getByLabelText('Комментарий')
+    expect((nameInput as HTMLInputElement).required).toBe(true)
+    expect((emailInput as HTMLInputElement).required).toBe(true)
+    expect((commentInput as HTMLTextAreaElement).required).toBe(false)
+
+    // Пустая форма не отправляется: имени нет — брони нет.
+    fireEvent.click(screen.getByRole('button', { name: 'Забронировать' }))
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(post).toBeUndefined()
+  })
+
   it('возвращает к выбору слота при конфликте 409', async () => {
     mockApi({ conflict: true })
     render(<Booking />)
