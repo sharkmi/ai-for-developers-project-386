@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { ApiError, createBooking, fetchSlots, type Slot } from '../api'
 import Calendar from '../components/Calendar'
 import SlotList from '../components/SlotList'
+import { formatTime, guestTimeZone } from '../time'
 
 const MONTHS = [
   'января',
@@ -34,8 +35,11 @@ function weekdayName(date: string): string {
 
 export default function Booking() {
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
-  const [selectedTime, setSelectedTime] = useState<string | null>(null)
+  // Момент начала выбранного слота — RFC3339 в UTC.
+  const [selectedStart, setSelectedStart] = useState<string | null>(null)
   const [slots, setSlots] = useState<Slot[] | null>(null)
+  // Часовой пояс Владельца из ответа API.
+  const [ownerTimeZone, setOwnerTimeZone] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [phase, setPhase] = useState<Phase>('choose')
   const [error, setError] = useState<string | null>(null)
@@ -46,6 +50,7 @@ export default function Booking() {
     try {
       const data = await fetchSlots(date)
       setSlots(data.slots)
+      setOwnerTimeZone(data.timeZone)
     } catch (e) {
       setSlots(null)
       setError(e instanceof Error ? e.message : 'Не удалось загрузить слоты')
@@ -56,31 +61,31 @@ export default function Booking() {
 
   const handleSelectDate = (date: string) => {
     setSelectedDate(date)
-    setSelectedTime(null)
+    setSelectedStart(null)
     setPhase('choose')
     setError(null)
     void loadSlots(date)
   }
 
-  const handleSelectTime = (time: string) => {
-    setSelectedTime(time)
+  const handleSelectStart = (start: string) => {
+    setSelectedStart(start)
     setPhase('confirm')
     setError(null)
   }
 
   const handleConfirm = async () => {
-    if (!selectedDate || !selectedTime) return
+    if (!selectedDate || !selectedStart) return
     setSubmitting(true)
     setError(null)
     try {
-      await createBooking({ date: selectedDate, time: selectedTime })
+      await createBooking({ date: selectedDate, start: selectedStart })
       setPhase('done')
       // Обновляем список: забронированный слот становится занятым.
       await loadSlots(selectedDate)
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         setError('Этот слот уже заняли. Выберите другой.')
-        setSelectedTime(null)
+        setSelectedStart(null)
         setPhase('choose')
         await loadSlots(selectedDate)
       } else {
@@ -96,7 +101,7 @@ export default function Booking() {
       <h1>Запись на звонок</h1>
       <div className="booking-grid">
         <div className="card panel">
-          {phase === 'done' && selectedDate && selectedTime ? (
+          {phase === 'done' && selectedDate && selectedStart ? (
             <div className="phase">
               <h2>Бронь подтверждена. До встречи!</h2>
               <dl className="summary">
@@ -109,7 +114,7 @@ export default function Booking() {
                 </div>
                 <div>
                   <dt>Выбранное время</dt>
-                  <dd>{selectedTime}</dd>
+                  <dd>{formatTime(selectedStart)}</dd>
                 </div>
                 <div>
                   <dt>Длительности в дне</dt>
@@ -117,7 +122,7 @@ export default function Booking() {
                 </div>
               </dl>
             </div>
-          ) : phase === 'confirm' && selectedDate && selectedTime ? (
+          ) : phase === 'confirm' && selectedDate && selectedStart ? (
             <div className="phase">
               <h2>Подтверждение записи</h2>
               <dl className="summary">
@@ -130,7 +135,7 @@ export default function Booking() {
                 </div>
                 <div>
                   <dt>Выбранное время</dt>
-                  <dd>{selectedTime}</dd>
+                  <dd>{formatTime(selectedStart)}</dd>
                 </div>
                 <div>
                   <dt>Статус</dt>
@@ -173,7 +178,7 @@ export default function Booking() {
                 </div>
                 <div>
                   <dt>Выбранное время</dt>
-                  <dd>{selectedTime ?? 'Время не выбрано'}</dd>
+                  <dd>{selectedStart ? formatTime(selectedStart) : 'Время не выбрано'}</dd>
                 </div>
                 <div>
                   <dt>Длительности в дне</dt>
@@ -198,9 +203,13 @@ export default function Booking() {
           <SlotList
             slots={slots}
             loading={loading}
-            selected={selectedTime}
-            onSelect={handleSelectTime}
+            selected={selectedStart}
+            onSelect={handleSelectStart}
           />
+          <p className="hint">
+            Время показано в вашем часовом поясе: {guestTimeZone()}.
+            {ownerTimeZone ? ` Часовой пояс Владельца: ${ownerTimeZone}.` : ''}
+          </p>
         </div>
       </div>
     </section>

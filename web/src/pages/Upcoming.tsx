@@ -1,33 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchUpcoming, type Booking } from '../api'
-
-const MONTHS = [
-  'января',
-  'февраля',
-  'марта',
-  'апреля',
-  'мая',
-  'июня',
-  'июля',
-  'августа',
-  'сентября',
-  'октября',
-  'ноября',
-  'декабря',
-]
-
-function formatCreatedAt(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  const day = date.getDate()
-  const month = MONTHS[date.getMonth()]
-  const year = date.getFullYear()
-  const time = date.toLocaleTimeString('ru-RU', {
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-  return `${day} ${month} ${year}, ${time}`
-}
+import { formatDateTime } from '../time'
 
 export default function Upcoming() {
   const [bookings, setBookings] = useState<Booking[] | null>(null)
@@ -63,8 +36,8 @@ export default function Upcoming() {
             <li key={b.id} className="card booking">
               <p className="booking-name">{b.userName}</p>
               <p className="booking-email">{b.userEmail}</p>
-              <p>Слот: {b.date}-{b.time}</p>
-              <p className="booking-created">Создано: {formatCreatedAt(b.createdAt)}</p>
+              <p>Слот: {formatDateTime(b.startAt)}</p>
+              <p className="booking-created">Создано: {formatDateTime(b.createdAt)}</p>
             </li>
           ))}
         </ul>

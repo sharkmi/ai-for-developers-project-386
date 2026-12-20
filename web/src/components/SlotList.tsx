@@ -1,10 +1,11 @@
 import type { Slot } from '../api'
+import { formatTime } from '../time'
 
 interface Props {
   slots: Slot[] | null
   loading: boolean
   selected: string | null
-  onSelect: (time: string) => void
+  onSelect: (start: string) => void
 }
 
 export default function SlotList({ slots, loading, selected, onSelect }: Props) {
@@ -29,7 +30,7 @@ export default function SlotList({ slots, loading, selected, onSelect }: Props) 
               onClick={() => onSelect(slot.start)}
             >
               <span className="slot-time">
-                {slot.start} — {slot.end}
+                {formatTime(slot.start)} — {formatTime(slot.end)}
               </span>
               <span className="slot-status">
                 {available ? 'Свободно' : 'Занято'}

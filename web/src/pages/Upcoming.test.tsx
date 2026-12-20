@@ -2,15 +2,14 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import Upcoming from './Upcoming'
 
+// Моменты — RFC3339 в UTC; в зафиксированном поясе тестов
+// (America/New_York) 13:00Z — это 09:00 EDT, 16:00Z — 12:00 EDT.
 const booking = {
   id: 1,
   userName: 'Иван',
   userEmail: 'ivan@example.com',
-  date: '2026-03-28',
-  time: '09:00',
-  // ISO-строка без Z парсится как локальное время:
-  // дата и время в ассерте не зависят от часового пояса тестов.
-  createdAt: '2026-03-27T12:00:00',
+  startAt: '2026-03-28T13:00:00Z',
+  createdAt: '2026-03-27T16:00:00Z',
 }
 
 function mockFetch(body: unknown, status = 200) {
@@ -24,13 +23,13 @@ function mockFetch(body: unknown, status = 200) {
 }
 
 describe('Upcoming', () => {
-  it('показывает список броней', async () => {
+  it('показывает список броней во времени Гостя', async () => {
     mockFetch({ bookings: [booking] })
     render(<Upcoming />)
 
     expect(await screen.findByText('Иван')).toBeDefined()
     expect(screen.getByText('ivan@example.com')).toBeDefined()
-    expect(screen.getByText('Слот: 2026-03-28-09:00')).toBeDefined()
+    expect(screen.getByText('Слот: 28 марта 2026, 09:00')).toBeDefined()
     expect(screen.getByText(/Создано: 27 марта 2026, 12:00/)).toBeDefined()
   })
 

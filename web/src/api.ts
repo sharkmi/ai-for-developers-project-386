@@ -1,5 +1,6 @@
 export interface Slot {
-  date: string
+  // Моменты начала и конца слота — RFC3339 в UTC; Гость видит их
+  // в своём часовом поясе (конвертация на фронтенде, исследование #3).
   start: string
   end: string
   status: 'available' | 'taken'
@@ -9,8 +10,8 @@ export interface Booking {
   id: number
   userName: string
   userEmail: string
-  date: string
-  time: string
+  // Момент начала брони — RFC3339 в UTC (ADR 0001).
+  startAt: string
   createdAt: string
 }
 
@@ -44,13 +45,15 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return (await resp.json()) as T
 }
 
-export function fetchSlots(date: string): Promise<{ slots: Slot[] }> {
+// fetchSlots запрашивает сетку слотов дня Владельца и часовой пояс Владельца.
+export function fetchSlots(date: string): Promise<{ slots: Slot[]; timeZone: string }> {
   return request(`/api/slots?date=${encodeURIComponent(date)}`)
 }
 
+// createBooking бронирует слот: день Владельца и момент начала RFC3339.
 export function createBooking(body: {
   date: string
-  time: string
+  start: string
   name?: string
   email?: string
 }): Promise<{ booking: Booking }> {
