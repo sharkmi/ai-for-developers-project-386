@@ -19,6 +19,17 @@ export interface Booking {
   createdAt: string
 }
 
+// Статус брони (канонический термин глоссария): вычисляется при чтении,
+// на сервере не хранится (ADR 0005: отмены нет, истории нет).
+export type BookingStatus = 'upcoming' | 'completed'
+
+// UpcomingBooking — бронь из списка Владельца: дополнена Типом встречи
+// и статусом, вычисляемыми при чтении.
+export interface UpcomingBooking extends Booking {
+  meetingType: MeetingType
+  status: BookingStatus
+}
+
 export interface MeetingType {
   id: string
   title: string
@@ -83,7 +94,10 @@ export function createBooking(body: {
   })
 }
 
-export function fetchUpcoming(): Promise<{ bookings: Booking[] }> {
+// fetchUpcoming запрашивает список предстоящих броней Владельца: все типы
+// в одном списке, отсортированном по моменту начала; статус каждой брони
+// вычисляется сервером при чтении.
+export function fetchUpcoming(): Promise<{ bookings: UpcomingBooking[] }> {
   return request('/api/bookings/upcoming')
 }
 

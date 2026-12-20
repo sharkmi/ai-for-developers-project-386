@@ -4,12 +4,39 @@ import Upcoming from './Upcoming'
 
 // Моменты — RFC3339 в UTC; в зафиксированном поясе тестов
 // (America/New_York) 13:00Z — это 09:00 EDT, 16:00Z — 12:00 EDT.
-const booking = {
+const upcomingBooking = {
   id: 1,
+  meetingTypeId: 'intro',
+  meetingType: {
+    id: 'intro',
+    title: 'Знакомство',
+    description: 'Первый звонок',
+    durationMinutes: 30,
+  },
   userName: 'Иван',
   userEmail: 'ivan@example.com',
+  comment: '',
   startAt: '2026-03-28T13:00:00Z',
   createdAt: '2026-03-27T16:00:00Z',
+  status: 'upcoming',
+}
+
+// Прошедшая бронь: статус «завершена» вычисляется при чтении.
+const completedBooking = {
+  id: 2,
+  meetingTypeId: 'deep',
+  meetingType: {
+    id: 'deep',
+    title: 'Глубокое интервью',
+    description: 'Техническое собеседование',
+    durationMinutes: 60,
+  },
+  userName: 'Анна',
+  userEmail: 'anna@example.com',
+  comment: '',
+  startAt: '2026-03-27T13:00:00Z',
+  createdAt: '2026-03-26T16:00:00Z',
+  status: 'completed',
 }
 
 function mockFetch(body: unknown, status = 200) {
@@ -23,14 +50,29 @@ function mockFetch(body: unknown, status = 200) {
 }
 
 describe('Upcoming', () => {
-  it('показывает список броней во времени Гостя', async () => {
-    mockFetch({ bookings: [booking] })
+  it('показывает брони всех типов в одном списке: тип, день и время, данные Гостя', async () => {
+    mockFetch({ bookings: [upcomingBooking, completedBooking] })
     render(<Upcoming />)
 
-    expect(await screen.findByText('Иван')).toBeDefined()
-    expect(screen.getByText('ivan@example.com')).toBeDefined()
+    // Тип виден у каждой брони: все типы в одном списке.
+    expect(await screen.findByText('Знакомство')).toBeDefined()
+    expect(screen.getByText('Глубокое интервью')).toBeDefined()
+    // День и время — в часовом поясе Гостя.
     expect(screen.getByText('Слот: 28 марта 2026, 09:00')).toBeDefined()
-    expect(screen.getByText(/Создано: 27 марта 2026, 12:00/)).toBeDefined()
+    expect(screen.getByText('Слот: 27 марта 2026, 09:00')).toBeDefined()
+    // Данные Гостя.
+    expect(screen.getByText('Иван')).toBeDefined()
+    expect(screen.getByText('ivan@example.com')).toBeDefined()
+    expect(screen.getByText('Анна')).toBeDefined()
+    expect(screen.getByText('anna@example.com')).toBeDefined()
+  })
+
+  it('показывает статус брони: предстоящая или завершена', async () => {
+    mockFetch({ bookings: [upcomingBooking, completedBooking] })
+    render(<Upcoming />)
+
+    expect(await screen.findByText('Предстоящая')).toBeDefined()
+    expect(screen.getByText('Завершена')).toBeDefined()
   })
 
   it('сообщает, если записей ещё нет', async () => {
