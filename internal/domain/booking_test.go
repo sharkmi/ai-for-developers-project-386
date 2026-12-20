@@ -151,6 +151,63 @@ func TestNormalizeTrimsAndHandlesEmailWithoutAt(t *testing.T) {
 	}
 }
 
+// TestValidateDateInWindow проверяет окно записи (решение D1): 14 календарных
+// дней, начиная с сегодняшнего в поясе Владельца, границы включительно.
+func TestValidateDateInWindow(t *testing.T) {
+	t.Parallel()
+	msk := testLocation(t, OwnerTimeZone)
+
+	// Опорное «сейчас» тестов: 2026-03-27T12:00:00Z — сегодня в Москве 2026-03-27,
+	// окно — [2026-03-27, 2026-04-09].
+	now := time.Date(2026, 3, 27, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name string
+		date string
+		want error
+	}{
+		{"сегодняшний день", "2026-03-27", nil},
+		{"последний день окна (сегодня + 13)", "2026-04-09", nil},
+		{"день после окна (сегодня + 14)", "2026-04-10", ErrDateOutsideWindow},
+		{"день до окна", "2026-03-26", ErrDateOutsideWindow},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := ValidateDateInWindow(tt.date, now, msk)
+			if tt.want == nil {
+				if err != nil {
+					t.Errorf("дата %q внутри окна, но получена ошибка: %v", tt.date, err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.want) {
+				t.Errorf("дата %q: ожидалась ошибка %v, получено %v", tt.date, tt.want, err)
+			}
+		})
+	}
+
+	// Некорректная дата отклоняется проверкой формата.
+	if err := ValidateDateInWindow("28.03.2026", now, msk); err == nil {
+		t.Error("ожидалась ошибка для некорректной даты")
+	}
+}
+
+// TestValidateDateInWindowOwnerTimeZone проверяет, что «сегодня» окна записи
+// считается в поясе Владельца: 2026-03-27T23:00:00Z — это уже 2026-03-28 по Москве.
+func TestValidateDateInWindowOwnerTimeZone(t *testing.T) {
+	t.Parallel()
+	msk := testLocation(t, OwnerTimeZone)
+
+	now := time.Date(2026, 3, 27, 23, 0, 0, 0, time.UTC)
+	if err := ValidateDateInWindow("2026-03-28", now, msk); err != nil {
+		t.Errorf("сегодняшний день Владельца отклонён: %v", err)
+	}
+	if err := ValidateDateInWindow("2026-03-27", now, msk); !errors.Is(err, ErrDateOutsideWindow) {
+		t.Errorf("вчерашний день Владельца не отклонён: %v", err)
+	}
+}
+
 // TestIsPast проверяет сравнение моментов в UTC: слот прошёл, если его
 // начало строго раньше «сейчас».
 func TestIsPast(t *testing.T) {

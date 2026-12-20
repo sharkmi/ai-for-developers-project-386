@@ -37,12 +37,17 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 }
 
 // HandleSlots отдаёт сетку слотов на день с актуальными статусами.
-// Дата — день Владельца; слоты — моменты RFC3339 в UTC, ответ подписывает
-// часовой пояс Владельца (конвертацию в пояс Гостя делает фронтенд).
+// Дата — день Владельца из окна записи [сегодня, сегодня + 13] (решение D1);
+// слоты — моменты RFC3339 в UTC, ответ подписывает часовой пояс Владельца
+// (конвертацию в пояс Гостя делает фронтенд).
 // GET /api/slots?date=2026-03-28
 func (s *Server) HandleSlots(w http.ResponseWriter, r *http.Request) {
 	date := r.URL.Query().Get("date")
 	if err := domain.ValidateDate(date); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := domain.ValidateDateInWindow(date, s.now(), s.ownerLoc); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -72,8 +77,9 @@ type bookingError struct {
 
 // HandleCreateBooking создаёт бронь на слот.
 // POST /api/bookings {"date":"2026-03-28","start":"2026-03-28T06:00:00Z","name":"...","email":"..."}
-// Дата — день Владельца, start — момент начала слота в RFC3339.
-// Имя и email необязательны: без них создаётся демо-пользователь.
+// Дата — день Владельца из окна записи (решение D1), start — момент начала
+// слота в RFC3339. Имя и email необязательны: без них создаётся
+// демо-пользователь.
 func (s *Server) HandleCreateBooking(w http.ResponseWriter, r *http.Request) {
 	var req domain.BookingRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -81,6 +87,10 @@ func (s *Server) HandleCreateBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := req.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := domain.ValidateDateInWindow(req.Date, s.now(), s.ownerLoc); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

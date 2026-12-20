@@ -10,11 +10,16 @@ import (
 
 // Ошибки домена бронирования.
 var (
-	ErrSlotTaken      = errors.New("слот уже занят")
-	ErrPastSlot       = errors.New("нельзя забронировать прошедший слот")
-	ErrUnknownSlot    = errors.New("время не входит в сетку слотов")
-	ErrInvalidBooking = errors.New("неверные данные брони")
+	ErrSlotTaken         = errors.New("слот уже занят")
+	ErrPastSlot          = errors.New("нельзя забронировать прошедший слот")
+	ErrUnknownSlot       = errors.New("время не входит в сетку слотов")
+	ErrInvalidBooking    = errors.New("неверные данные брони")
+	ErrDateOutsideWindow = errors.New("дата вне окна записи")
 )
+
+// BookingWindowDays — окно записи: 14 календарных дней, начиная с сегодняшнего
+// (решение D1). Границы включительно: [сегодня, сегодня + BookingWindowDays - 1].
+const BookingWindowDays = 14
 
 // Booking — запись Гостя на звонок: момент начала (RFC3339 в UTC),
 // данные Гостя и момент создания.
@@ -45,6 +50,34 @@ func (r BookingRequest) Validate() error {
 		if err != nil || addr.Address != r.Email {
 			return fmt.Errorf("%w: некорректный email %q", ErrInvalidBooking, r.Email)
 		}
+	}
+	return nil
+}
+
+// ValidateDateInWindow проверяет, что день Владельца входит в окно записи:
+// [сегодня, сегодня + BookingWindowDays - 1] в поясе Владельца loc.
+// «Сегодня» вычисляется из момента now в поясе Владельца; календарная
+// арифметика — только через AddDate, не через Add(24h) (исследование #3).
+// Интервал полуоткрытый: [начало сегодняшнего дня, начало дня за окном).
+func ValidateDateInWindow(date string, now time.Time, loc *time.Location) error {
+	if err := ValidateDate(date); err != nil {
+		return err
+	}
+	day, err := time.Parse(DateFormat, date)
+	if err != nil {
+		return err
+	}
+	y, m, d := day.Date()
+	target := time.Date(y, m, d, 0, 0, 0, 0, loc)
+
+	today := now.In(loc)
+	ty, tm, td := today.Date()
+	windowStart := time.Date(ty, tm, td, 0, 0, 0, 0, loc)
+	windowEnd := windowStart.AddDate(0, 0, BookingWindowDays)
+	if target.Before(windowStart) || !target.Before(windowEnd) {
+		lastDay := windowStart.AddDate(0, 0, BookingWindowDays-1)
+		return fmt.Errorf("%w: доступны дни с %s по %s", ErrDateOutsideWindow,
+			windowStart.Format(DateFormat), lastDay.Format(DateFormat))
 	}
 	return nil
 }

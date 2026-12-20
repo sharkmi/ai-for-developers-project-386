@@ -137,6 +137,52 @@ func TestHandleSlotsMissingDate(t *testing.T) {
 	}
 }
 
+// TestHandleSlotsOutsideWindow проверяет решение D1 через HTTP-шов: день вне
+// окна записи [сегодня, сегодня + 13] отклоняется с 400. Опорное «сейчас» —
+// 2026-03-27T12:00:00Z: сегодня в Москве 2026-03-27, окно — по 2026-04-09.
+func TestHandleSlotsOutsideWindow(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	for _, date := range []string{"2026-03-26", "2026-04-10"} {
+		rec := getSlots(t, mux, date)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("дата %s: ожидался 400, получен %d: %s", date, rec.Code, rec.Body.String())
+		}
+		var payload bookingError
+		decode(t, rec, &payload)
+		if !strings.Contains(payload.Error, "окна записи") {
+			t.Errorf("дата %s: в сообщении нет указания на окно записи: %q", date, payload.Error)
+		}
+	}
+
+	// Границы окна доступны.
+	for _, date := range []string{"2026-03-27", "2026-04-09"} {
+		rec := getSlots(t, mux, date)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("дата %s: ожидался 200, получен %d: %s", date, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// TestHandleCreateBookingOutsideWindow проверяет решение D1: бронь на день
+// вне окна записи отклоняется с 400.
+func TestHandleCreateBookingOutsideWindow(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+
+	rec := postBooking(t, mux, `{"date":"2026-04-10","start":"2026-04-10T06:00:00Z"}`)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("ожидался 400, получен %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload bookingError
+	decode(t, rec, &payload)
+	if !strings.Contains(payload.Error, "окна записи") {
+		t.Errorf("в сообщении нет указания на окно записи: %q", payload.Error)
+	}
+}
+
 // TestHandleSlotsTaken проверяет, что бронь помечает соответствующий слот
 // занятым: момент брони и начало слота сравниваются в UTC.
 func TestHandleSlotsTaken(t *testing.T) {
@@ -161,12 +207,14 @@ func TestHandleSlotsTaken(t *testing.T) {
 // TestHandleSlotsDST проверяет вывод исследования #3 через HTTP-шов:
 // в дни переходов DST рабочая сетка 09:00–18:00 не сдвигается,
 // меняется только UTC-отображение. Часовой пояс Владельца подменяется,
-// как и фиксированное «сейчас».
+// как и фиксированное «сейчас»: у каждого случая своё «сейчас», чтобы
+// день перехода попадал в окно записи (решение D1).
 func TestHandleSlotsDST(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name       string
+		now        time.Time
 		date       string
 		firstStart string // 09:00 местного времени в UTC
 		lastStart  string // 17:30 местного времени в UTC
@@ -174,6 +222,7 @@ func TestHandleSlotsDST(t *testing.T) {
 	}{
 		{
 			name:       "день весеннего перехода (23 часа)",
+			now:        time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC),
 			date:       "2026-03-08",
 			firstStart: "2026-03-08T13:00:00Z",
 			lastStart:  "2026-03-08T21:30:00Z",
@@ -181,6 +230,7 @@ func TestHandleSlotsDST(t *testing.T) {
 		},
 		{
 			name:       "день осеннего перехода (25 часов)",
+			now:        time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC),
 			date:       "2026-11-01",
 			firstStart: "2026-11-01T14:00:00Z",
 			lastStart:  "2026-11-01T22:30:00Z",
@@ -197,6 +247,7 @@ func TestHandleSlotsDST(t *testing.T) {
 				t.Fatalf("не удалось загрузить часовой пояс America/New_York: %v", err)
 			}
 			server.ownerLoc = ny
+			server.now = func() time.Time { return tt.now }
 
 			payload := slotsPayload(t, getSlots(t, mux, tt.date))
 			if len(payload.Slots) != 18 {
@@ -420,7 +471,8 @@ func TestHandleCreateBookingDayBoundaries(t *testing.T) {
 
 // TestHandleCreateBookingDayBoundaryDST проверяет границу дня Владельца
 // в день осеннего перехода (25 часов): момент 03:00Z — это ещё 31 октября
-// по местному времени Нью-Йорка, то есть другой день Владельца.
+// по местному времени Нью-Йорка, то есть другой день Владельца. «Сейчас»
+// сдвинуто так, чтобы день перехода попадал в окно записи (решение D1).
 func TestHandleCreateBookingDayBoundaryDST(t *testing.T) {
 	t.Parallel()
 
@@ -430,6 +482,7 @@ func TestHandleCreateBookingDayBoundaryDST(t *testing.T) {
 		t.Fatalf("не удалось загрузить часовой пояс America/New_York: %v", err)
 	}
 	server.ownerLoc = ny
+	server.now = func() time.Time { return time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC) }
 
 	// 03:00Z 1 ноября — 31 октября 23:00 EDT: день Владельца не тот.
 	rec := postBooking(t, mux, `{"date":"2026-11-01","start":"2026-11-01T03:00:00Z"}`)
