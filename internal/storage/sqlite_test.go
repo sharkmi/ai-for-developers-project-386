@@ -143,6 +143,25 @@ func TestCreateDuplicateMomentDifferentZone(t *testing.T) {
 	}
 }
 
+// TestCreateUnknownMeetingType проверяет, что внешние ключи включены:
+// бронь, ссылающаяся на несуществующий тип встречи, отклоняется схемой
+// (иначе декларация REFERENCES в схеме была бы декоративной).
+func TestCreateUnknownMeetingType(t *testing.T) {
+	t.Parallel()
+	s := openTestStorage(t)
+	msk := testLocation(t)
+
+	now := time.Date(2026, 3, 27, 12, 0, 0, 0, time.UTC)
+	_, err := s.Create(domain.BookingRequest{
+		MeetingTypeID: "nope",
+		Name:          "Иван",
+		Email:         "ivan@example.com",
+	}, time.Date(2026, 3, 28, 9, 0, 0, 0, msk), 30, now)
+	if err == nil {
+		t.Error("ожидалась ошибка брони на несуществующий тип встречи")
+	}
+}
+
 func TestTakenIntervals(t *testing.T) {
 	t.Parallel()
 	s := openTestStorage(t)

@@ -50,6 +50,14 @@ func Open(path string) (*Storage, error) {
 		return nil, fmt.Errorf("не удалось открыть базу: %w", err)
 	}
 	db.SetMaxOpenConns(1) // SQLite не любит параллельные записи
+	// SQLite по умолчанию не включает проверку внешних ключей: без этого
+	// PRAGMA ссылка брони на тип встречи остаётся декларативной. С
+	// MaxOpenConns(1) у пула одно соединение, поэтому PRAGMA действует
+	// для всех последующих операций.
+	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("не удалось включить внешние ключи: %w", err)
+	}
 	if _, err := db.Exec(schema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("не удалось создать схему: %w", err)
