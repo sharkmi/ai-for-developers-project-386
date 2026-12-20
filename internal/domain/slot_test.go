@@ -256,20 +256,25 @@ func TestMarkTaken(t *testing.T) {
 		t.Fatalf("ошибка генерации слотов: %v", err)
 	}
 
-	// Заняты 09:00 и 10:30 MSK — 06:00Z и 07:30Z.
-	MarkTaken(slots, map[string]bool{
-		"2026-03-28T06:00:00Z": true,
-		"2026-03-28T07:30:00Z": true,
+	// Брони: 09:00–09:30 MSK (точное совпадение) и 10:00–11:00 MSK
+	// (60 минут — накрывает слоты 10:00 и 10:30 сетки 30 минут).
+	MarkTaken(slots, []BookingInterval{
+		{Start: "2026-03-28T06:00:00Z", End: "2026-03-28T06:30:00Z"},
+		{Start: "2026-03-28T07:00:00Z", End: "2026-03-28T08:00:00Z"},
 	})
 
 	taken := map[string]SlotStatus{}
 	for _, s := range slots {
 		taken[s.Start] = s.Status
 	}
-	if taken["2026-03-28T06:00:00Z"] != SlotTaken || taken["2026-03-28T07:30:00Z"] != SlotTaken {
-		t.Errorf("занятые слоты не помечены: %v", taken)
+	if taken["2026-03-28T06:00:00Z"] != SlotTaken {
+		t.Errorf("слот 09:00 MSK не помечен занятым: %v", taken)
 	}
-	if taken["2026-03-28T06:30:00Z"] != SlotAvailable {
+	if taken["2026-03-28T07:00:00Z"] != SlotTaken || taken["2026-03-28T07:30:00Z"] != SlotTaken {
+		t.Errorf("слоты, пересекающиеся с бронью 60 минут, не помечены занятыми: %v", taken)
+	}
+	// Касание границ — не конфликт: 09:30 и 11:00 MSK свободны.
+	if taken["2026-03-28T06:30:00Z"] != SlotAvailable || taken["2026-03-28T08:00:00Z"] != SlotAvailable {
 		t.Errorf("свободный слот помечен занятым: %v", taken)
 	}
 }

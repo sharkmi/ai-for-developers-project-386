@@ -39,6 +39,14 @@ type Slot struct {
 	Status SlotStatus `json:"status"`
 }
 
+// BookingInterval — полуоткрытый интервал [Start, End) существующей брони:
+// границы — RFC3339 в UTC. Используется для статусов слотов с учётом
+// пересечений.
+type BookingInterval struct {
+	Start string
+	End   string
+}
+
 // ValidateDate проверяет, что дата задана форматом YYYY-MM-DD и существует.
 func ValidateDate(date string) error {
 	if _, err := time.Parse(DateFormat, date); err != nil {
@@ -103,11 +111,18 @@ func GenerateSlots(date string, durationMinutes int, loc *time.Location) ([]Slot
 	return slots, nil
 }
 
-// MarkTaken помечает занятые слоты из переданного набора моментов начала.
-func MarkTaken(slots []Slot, taken map[string]bool) {
+// MarkTaken помечает занятые слоты: слот занят, если интервал какой-либо
+// существующей брони пересекается с интервалом слота. Интервалы слотов и
+// броней полуоткрытые [старт, конец): касание границ — не конфликт.
+// Границы сравниваются лексикографически: RFC3339 в UTC записан в едином
+// формате, поэтому строковое сравнение эквивалентно хронологическому.
+func MarkTaken(slots []Slot, taken []BookingInterval) {
 	for i := range slots {
-		if taken[slots[i].Start] {
-			slots[i].Status = SlotTaken
+		for _, b := range taken {
+			if b.Start < slots[i].End && slots[i].Start < b.End {
+				slots[i].Status = SlotTaken
+				break
+			}
 		}
 	}
 }

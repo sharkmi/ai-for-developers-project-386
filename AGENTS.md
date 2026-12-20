@@ -90,7 +90,8 @@
   `DayStartHour`/`DayEndHour`/`SlotStepMinutes` и `OwnerTimeZone` в
   `slot.go`), длительность слота задаёт Тип встречи; окно записи
   `BookingWindowDays`/`ValidateDateInWindow` (решение D1), `WindowForDay`/
-  `GenerateSlots`/`BookingStart`, тип `MeetingType`, тип `Booking`,
+  `GenerateSlots`/`BookingStart`, статусы слотов с учётом пересечений
+  (`MarkTaken`, тип `BookingInterval`), тип `MeetingType`, тип `Booking`,
   `BookingRequest.Validate`/`Normalize` (имя и email обязательны),
   `IsPast`, статус брони `BookingStatusFor` (вычисляется при чтении:
   «предстоящая» / «завершена», ADR 0005), доменные ошибки (`ErrSlotTaken`,
@@ -103,6 +104,8 @@
   не пересекаются между любыми типами — проверка пересечения (JOIN с
   `meeting_types` за длительностями) и вставка в транзакции
   `BEGIN IMMEDIATE` (конфликт — `domain.ErrSlotTaken`, ответ 409);
+  статусы сетки слотов с учётом пересечений: `TakenIntervals` отдаёт
+  интервалы броней дня (JOIN с `meeting_types` за длительностями);
   одно соединение (`MaxOpenConns(1)`); `start_at` и `created_at` хранятся
   в UTC RFC3339.
 - `internal/api` — `Server` с хранилищем, подменяемыми функцией `now` и часовым

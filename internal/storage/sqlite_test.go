@@ -143,7 +143,7 @@ func TestCreateDuplicateMomentDifferentZone(t *testing.T) {
 	}
 }
 
-func TestTakenTimes(t *testing.T) {
+func TestTakenIntervals(t *testing.T) {
 	t.Parallel()
 	s := openTestStorage(t)
 	msk := testLocation(t)
@@ -163,29 +163,31 @@ func TestTakenTimes(t *testing.T) {
 		t.Fatalf("ошибка создания брони на другой день: %v", err)
 	}
 
-	taken, err := s.TakenTimes("2026-03-28", msk)
+	intervals, err := s.TakenIntervals("2026-03-28", msk)
 	if err != nil {
-		t.Fatalf("ошибка выборки занятых слотов: %v", err)
+		t.Fatalf("ошибка выборки занятых интервалов: %v", err)
 	}
-	want := map[string]bool{
-		"2026-03-28T06:00:00Z": true, // 09:00 MSK
-		"2026-03-28T08:30:00Z": true, // 11:30 MSK
+	// Интервал брони — [старт, старт + длительность): тип длительностью 30 минут.
+	want := []domain.BookingInterval{
+		{Start: "2026-03-28T06:00:00Z", End: "2026-03-28T06:30:00Z"}, // 09:00–09:30 MSK
+		{Start: "2026-03-28T08:30:00Z", End: "2026-03-28T09:00:00Z"}, // 11:30–12:00 MSK
 	}
-	if len(taken) != len(want) {
-		t.Fatalf("ожидалось %d занятых слотов, получено %v", len(want), taken)
+	if len(intervals) != len(want) {
+		t.Fatalf("ожидалось %d интервалов, получено %v", len(want), intervals)
 	}
-	for key := range want {
-		if !taken[key] {
-			t.Errorf("нет занятого слота %s: %v", key, taken)
+	for i := range want {
+		if intervals[i] != want[i] {
+			t.Errorf("интервал #%d: ожидался %+v, получен %+v", i, want[i], intervals[i])
 		}
 	}
 
-	other, err := s.TakenTimes("2026-03-29", msk)
+	// Другой день — только своя бронь.
+	other, err := s.TakenIntervals("2026-03-29", msk)
 	if err != nil {
-		t.Fatalf("ошибка выборки занятых слотов: %v", err)
+		t.Fatalf("ошибка выборки интервалов другого дня: %v", err)
 	}
-	if len(other) != 1 || !other["2026-03-29T06:00:00Z"] {
-		t.Errorf("неверный набор занятых слотов другого дня: %v", other)
+	if len(other) != 1 || other[0] != (domain.BookingInterval{Start: "2026-03-29T06:00:00Z", End: "2026-03-29T06:30:00Z"}) {
+		t.Errorf("неверный набор интервалов другого дня: %v", other)
 	}
 }
 
@@ -234,8 +236,8 @@ func TestOperationsAfterClose(t *testing.T) {
 	}
 
 	// Все операции после закрытия базы должны возвращать ошибку.
-	if _, err := s.TakenTimes("2026-03-28", msk); err == nil {
-		t.Error("ожидалась ошибка выборки слотов после закрытия базы")
+	if _, err := s.TakenIntervals("2026-03-28", msk); err == nil {
+		t.Error("ожидалась ошибка выборки интервалов после закрытия базы")
 	}
 	if _, err := s.GetMeetingType("intro"); err == nil {
 		t.Error("ожидалась ошибка чтения типа после закрытия базы")

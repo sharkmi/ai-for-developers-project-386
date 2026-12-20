@@ -62,35 +62,51 @@ func (s *Storage) Close() error {
 	return s.db.Close()
 }
 
-// TakenTimes возвращает множество моментов начала занятых слотов (RFC3339 в UTC)
-// для дня date в поясе Владельца loc: день Владельца — полуоткрытый интервал
-// рабочих часов [09:00, 18:00), выведенный в UTC.
-func (s *Storage) TakenTimes(date string, loc *time.Location) (map[string]bool, error) {
+// TakenIntervals возвращает полуоткрытые интервалы существующих броней для
+// дня date в поясе Владельца loc: день Владельца — полуоткрытый интервал
+// рабочих часов [09:00, 18:00), выведенный в UTC. Бронь целиком помещается
+// в рабочие часы своего дня, поэтому окно дня выбирает ровно те брони,
+// которые могут пересекаться со слотами этого дня. Длительность каждой
+// брони берётся из её типа встречи (JOIN).
+func (s *Storage) TakenIntervals(date string, loc *time.Location) ([]domain.BookingInterval, error) {
 	winStart, winEnd, err := domain.WindowForDay(date, loc)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := s.db.Query(
-		`SELECT start_at FROM bookings WHERE start_at >= ? AND start_at < ?`,
+		`SELECT b.start_at, mt.duration_minutes
+		 FROM bookings b
+		 JOIN meeting_types mt ON mt.id = b.meeting_type_id
+		 WHERE b.start_at >= ? AND b.start_at < ?
+		 ORDER BY b.start_at`,
 		winStart.Format(time.RFC3339), winEnd.Format(time.RFC3339),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("не удалось получить занятые слоты: %w", err)
+		return nil, fmt.Errorf("не удалось получить занятые интервалы: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	taken := map[string]bool{}
+	var intervals []domain.BookingInterval
 	for rows.Next() {
 		var startAt string
-		if err := rows.Scan(&startAt); err != nil {
-			return nil, fmt.Errorf("не удалось прочитать слот: %w", err)
+		var durationMinutes int
+		if err := rows.Scan(&startAt, &durationMinutes); err != nil {
+			return nil, fmt.Errorf("не удалось прочитать бронь: %w", err)
 		}
-		taken[startAt] = true
+		start, err := time.Parse(time.RFC3339, startAt)
+		if err != nil {
+			return nil, fmt.Errorf("не удалось разобрать момент начала брони: %w", err)
+		}
+		end := start.Add(time.Duration(durationMinutes) * time.Minute)
+		intervals = append(intervals, domain.BookingInterval{
+			Start: start.UTC().Format(time.RFC3339),
+			End:   end.UTC().Format(time.RFC3339),
+		})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("ошибка выборки слотов: %w", err)
+		return nil, fmt.Errorf("ошибка выборки интервалов: %w", err)
 	}
-	return taken, nil
+	return intervals, nil
 }
 
 // Create сохраняет бронь: момент начала хранится в UTC (ADR 0001),

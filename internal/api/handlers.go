@@ -68,7 +68,7 @@ func (s *Server) HandleSlots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	taken, err := s.storage.TakenTimes(date, s.ownerLoc)
+	taken, err := s.storage.TakenIntervals(date, s.ownerLoc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
 		return

@@ -280,6 +280,115 @@ func TestHandleSlotsTaken(t *testing.T) {
 	}
 }
 
+// TestHandleSlotsTakenByOverlap проверяет статусы сетки слотов с учётом
+// пересечений: слот занят, если интервал какой-либо существующей брони
+// пересекается с полуоткрытым интервалом [старт слота, старт слота +
+// длительность типа); касание границ — не конфликт. Статусы сетки должны
+// совпадать с правилом записи: слот, бронь на который даёт 409, показан
+// занятым, слот, бронь на который проходит, — свободным.
+func TestHandleSlotsTakenByOverlap(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// Брони, созданные до запроса сетки: день Владельца, тип встречи
+		// и момент начала (RFC3339 в UTC).
+		bookings []domain.BookingRequest
+		gridType string // тип, сетка которого запрашивается
+		date     string // день Владельца, сетка которого запрашивается
+		// Ожидаемо занятые слоты по моменту начала; остальные — свободны.
+		wantTaken map[string]bool
+	}{
+		{
+			name: "бронь 60 минут на 09:00 MSK, сетка 30 минут",
+			bookings: []domain.BookingRequest{
+				{Date: "2026-03-28", MeetingTypeID: "deep", Start: "2026-03-28T06:00:00Z"},
+			},
+			gridType: "intro",
+			date:     "2026-03-28",
+			wantTaken: map[string]bool{
+				"2026-03-28T06:00:00Z": true, // 09:00–09:30 MSK
+				"2026-03-28T06:30:00Z": true, // 09:30–10:00 MSK
+				// 10:00 MSK — касание границы: свободен.
+			},
+		},
+		{
+			name: "пример из задания: бронь 60 минут на 10:00 MSK, сетка 30 минут",
+			bookings: []domain.BookingRequest{
+				{Date: "2026-03-28", MeetingTypeID: "deep", Start: "2026-03-28T07:00:00Z"},
+			},
+			gridType: "intro",
+			date:     "2026-03-28",
+			wantTaken: map[string]bool{
+				"2026-03-28T07:00:00Z": true, // 10:00–10:30 MSK
+				"2026-03-28T07:30:00Z": true, // 10:30–11:00 MSK
+				// 11:00 MSK — касание границы: свободен.
+			},
+		},
+		{
+			name: "пример из задания: бронь 60 минут на 10:00 MSK, сетка 60 минут",
+			bookings: []domain.BookingRequest{
+				{Date: "2026-03-28", MeetingTypeID: "deep", Start: "2026-03-28T07:00:00Z"},
+			},
+			gridType: "deep",
+			date:     "2026-03-28",
+			wantTaken: map[string]bool{
+				"2026-03-28T06:30:00Z": true, // 09:30–10:30 MSK пересекается с 10:00–11:00
+				"2026-03-28T07:00:00Z": true, // 10:00–11:00 MSK
+				"2026-03-28T07:30:00Z": true, // 10:30–11:30 MSK пересекается с 10:00–11:00
+				// 09:00 и 11:00 MSK — касание границы: свободны.
+			},
+		},
+		{
+			name: "пересечение между разными типами: бронь 30 минут на 09:30 MSK, сетка 60 минут",
+			bookings: []domain.BookingRequest{
+				{Date: "2026-03-28", MeetingTypeID: "intro", Start: "2026-03-28T06:30:00Z"},
+			},
+			gridType: "deep",
+			date:     "2026-03-28",
+			wantTaken: map[string]bool{
+				"2026-03-28T06:00:00Z": true, // 09:00–10:00 MSK пересекается с 09:30–10:00
+				"2026-03-28T06:30:00Z": true, // 09:30–10:30 MSK
+				// 10:00 MSK — касание границы: свободен.
+			},
+		},
+		{
+			name: "брони другого дня не влияют на сетку",
+			bookings: []domain.BookingRequest{
+				{Date: "2026-03-29", MeetingTypeID: "deep", Start: "2026-03-29T06:00:00Z"},
+			},
+			gridType:  "intro",
+			date:      "2026-03-28",
+			wantTaken: map[string]bool{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, mux := newTestServer(t)
+			createMeetingType(t, mux, "intro", 30)
+			createMeetingType(t, mux, "deep", 60)
+			for _, b := range tt.bookings {
+				body := `{"date":"` + b.Date + `","start":"` + b.Start +
+					`","meetingTypeId":"` + b.MeetingTypeID + `","name":"Иван","email":"ivan@example.com"}`
+				if rec := postBooking(t, mux, body); rec.Code != http.StatusCreated {
+					t.Fatalf("не удалось создать бронь: %d: %s", rec.Code, rec.Body.String())
+				}
+			}
+
+			payload := slotsPayload(t, getSlots(t, mux, tt.date, tt.gridType))
+			for _, slot := range payload.Slots {
+				wantTaken := tt.wantTaken[slot.Start]
+				if (slot.Status == domain.SlotTaken) != wantTaken {
+					t.Errorf("слот %s: ожидался занятость %v, получен статус %q",
+						slot.Start, wantTaken, slot.Status)
+				}
+			}
+		})
+	}
+}
+
 // TestHandleSlotsDST проверяет вывод исследования #3 через HTTP-шов:
 // в дни переходов DST рабочая сетка 09:00–18:00 не сдвигается,
 // меняется только UTC-отображение. Часовой пояс Владельца подменяется,
