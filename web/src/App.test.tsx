@@ -2,15 +2,22 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { describe, expect, it, vi } from 'vitest'
 import App from './App'
 
+// Мок-ответ совместим с openapi-fetch: тело читается через response.text(),
+// content-type — из response.headers (в jsdom полного Response нет).
+function jsonMockResponse(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: {
+      get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null),
+    },
+    text: async () => JSON.stringify(body),
+    json: async () => body,
+  }
+}
+
 function mockEmptyUpcoming() {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ bookings: [] }),
-    })),
-  )
+  vi.stubGlobal('fetch', vi.fn(async () => jsonMockResponse({ bookings: [] })))
 }
 
 // Типы встреч для тестов публичной ссылки: id — сегмент пути /<slug>.
@@ -19,15 +26,16 @@ const meetingTypes = [
 ]
 
 // Ответ заглушки fetch: форма как у Response в браузере.
-type MockResponse = { ok: boolean; status: number; json: () => Promise<unknown> }
+type MockResponse = ReturnType<typeof jsonMockResponse>
 
 // Заглушка API: список типов встреч (публичная ссылка разбирается по нему).
+// openapi-fetch передаёт в fetch объект Request, поэтому ветвимся по пути.
 function mockMeetingTypesApi() {
-  const fetchMock = vi.fn(async (url: string) => {
-    if (url === '/api/meeting-types') {
-      return { ok: true, status: 200, json: async () => ({ meetingTypes }) }
+  const fetchMock = vi.fn(async (request: Request) => {
+    if (new URL(request.url).pathname === '/api/meeting-types') {
+      return jsonMockResponse({ meetingTypes })
     }
-    throw new Error(`неожиданный запрос: ${url}`)
+    throw new Error(`неожиданный запрос: ${request.url}`)
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
@@ -73,7 +81,9 @@ describe('App', () => {
     // Даём разбору ссылки завершиться: дожидаемся отправки запроса типов
     // встреч и его ответа, после чего остаёмся на главной.
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith('/api/meeting-types', expect.anything())
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(0)
+      const request = fetchMock.mock.calls[0][0] as Request
+      expect(new URL(request.url).pathname).toBe('/api/meeting-types')
     })
     expect(
       screen.queryByRole('heading', { level: 1, name: 'Запись на звонок' }),
@@ -106,12 +116,13 @@ describe('App', () => {
     })
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) => {
-        if (url === '/api/meeting-types') return typesResponse
-        if (url === '/api/bookings/upcoming') {
-          return { ok: true, status: 200, json: async () => ({ bookings: [] }) }
+      vi.fn(async (request: Request) => {
+        const pathname = new URL(request.url).pathname
+        if (pathname === '/api/meeting-types') return typesResponse
+        if (pathname === '/api/bookings/upcoming') {
+          return jsonMockResponse({ bookings: [] })
         }
-        throw new Error(`неожиданный запрос: ${url}`)
+        throw new Error(`неожиданный запрос: ${request.url}`)
       }),
     )
     render(<App />)
@@ -130,7 +141,7 @@ describe('App', () => {
     // Поздний ответ API: разбор публичной ссылки уже не действует —
     // приложение остаётся на странице, куда перешёл гость.
     await act(async () => {
-      resolveTypes({ ok: true, status: 200, json: async () => ({ meetingTypes }) })
+      resolveTypes(jsonMockResponse({ meetingTypes }))
     })
     expect(
       screen.queryByRole('heading', { level: 1, name: 'Запись на звонок' }),

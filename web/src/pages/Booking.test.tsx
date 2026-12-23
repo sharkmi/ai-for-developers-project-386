@@ -14,27 +14,39 @@ const meetingTypes = [
   { id: 'intro', title: 'Знакомство', description: 'Первый звонок', durationMinutes: 30 },
 ]
 
+// Мок-ответ совместим с openapi-fetch: тело читается через response.text(),
+// content-type — из response.headers (в jsdom полного Response нет).
+function jsonResponse(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: {
+      get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null),
+    },
+    text: async () => JSON.stringify(body),
+    json: async () => body,
+  }
+}
+
 // Заглушка API: типы встреч и слоты всегда свободные; бронь либо создаётся,
-// либо (в режиме conflict) получает 409.
+// либо (в режиме conflict) получает 409. openapi-fetch передаёт в fetch
+// объект Request, поэтому ветвимся по пути и методу запроса.
 function mockApi(options: { conflict?: boolean } = {}) {
-  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === '/api/meeting-types') {
-      return { ok: true, status: 200, json: async () => ({ meetingTypes }) }
+  const fetchMock = vi.fn(async (request: Request) => {
+    const url = new URL(request.url)
+    if (url.pathname === '/api/meeting-types') {
+      return jsonResponse({ meetingTypes })
     }
-    if (url.startsWith('/api/slots')) {
-      return { ok: true, status: 200, json: async () => ({ slots, timeZone: ownerTimeZone }) }
+    if (url.pathname === '/api/slots') {
+      return jsonResponse({ slots, timeZone: ownerTimeZone })
     }
-    if (url === '/api/bookings' && init?.method === 'POST') {
+    if (url.pathname === '/api/bookings' && request.method === 'POST') {
       if (options.conflict) {
-        return {
-          ok: false,
-          status: 409,
-          json: async () => ({ error: 'слот уже занят' }),
-        }
+        return jsonResponse({ error: 'слот уже занят' }, 409)
       }
-      return { ok: true, status: 201, json: async () => ({ booking: {} }) }
+      return jsonResponse({ booking: {} }, 201)
     }
-    throw new Error(`неожиданный запрос: ${url}`)
+    throw new Error(`неожиданный запрос: ${request.url}`)
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
@@ -105,16 +117,18 @@ describe('Booking', () => {
     expect(screen.queryAllByRole('link')).toHaveLength(0)
 
     // Слоты запрошены для выбранного типа встречи.
-    const slotsCall = fetchMock.mock.calls.find(([url]) =>
-      String(url).startsWith('/api/slots'),
+    const slotsCall = fetchMock.mock.calls.find(([request]) =>
+      new URL((request as Request).url).pathname === '/api/slots',
     )
-    expect(String(slotsCall?.[0])).toContain('id=intro')
+    expect(slotsCall).toBeDefined()
+    const slotsUrl = new URL((slotsCall![0] as Request).url)
+    expect(slotsUrl.searchParams.get('id')).toBe('intro')
 
     // Бронь отправлена с днём Владельца, моментом начала слота в RFC3339,
     // типом встречи и данными Гостя.
-    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    const post = fetchMock.mock.calls.find(([request]) => (request as Request).method === 'POST')
     expect(post).toBeDefined()
-    const body = JSON.parse(String(post?.[1]?.body)) as Record<string, string>
+    const body = JSON.parse(await (post![0] as Request).text()) as Record<string, string>
     expect(body.start).toBe('2026-03-28T13:00:00Z')
     expect(body.meetingTypeId).toBe('intro')
     expect(body.name).toBe('Иван')
@@ -176,7 +190,7 @@ describe('Booking', () => {
 
     // Пустая форма не отправляется: имени нет — брони нет.
     fireEvent.click(screen.getByRole('button', { name: 'Забронировать' }))
-    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    const post = fetchMock.mock.calls.find(([request]) => (request as Request).method === 'POST')
     expect(post).toBeUndefined()
   })
 

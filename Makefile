@@ -1,4 +1,4 @@
-.PHONY: build test lint run web-install web-build web-dev docker-build docker-up docker-down contracts-install clean check fix vuln hooks
+.PHONY: build test lint run web-install web-build web-dev docker-build docker-up docker-down contracts-install generate clean check fix vuln hooks
 
 ## Собрать фронтенд и бинарник сервера
 build: web-build
@@ -35,6 +35,11 @@ docker-down:
 ## Установить зависимости контрактов TypeSpec (каталог contracts/)
 contracts-install:
 	cd contracts && npm install --no-audit --no-fund
+
+## Сгенерировать артефакты контракта одним вызовом: tsp compile → openapi.yaml,
+## затем openapi-typescript → web/src/api/schema.d.ts (клиентский SDK для фронтенда)
+generate: contracts-install
+	cd contracts && npm run generate
 
 ## Тесты Go
 test:

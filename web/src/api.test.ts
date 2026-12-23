@@ -8,13 +8,24 @@ import {
   fetchUpcoming,
 } from './api'
 
-// Заглушка ответа fetch: в jsdom полного Response нет.
+// Мок-ответ совместим с openapi-fetch: он читает тело через response.text()
+// и content-type из response.headers (в jsdom полного Response нет).
 function jsonResponse(body: unknown, status = 200) {
   return {
     ok: status >= 200 && status < 300,
     status,
+    headers: {
+      get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null),
+    },
+    text: async () => JSON.stringify(body),
     json: async () => body,
   }
+}
+
+// openapi-fetch передаёт в fetch объект Request (абсолютный URL, метод и тело
+// внутри), а не пару (url, init). Достаём Request из записи вызова.
+function firstRequest(fetchMock: ReturnType<typeof vi.fn>): Request {
+  return fetchMock.mock.calls[0][0] as Request
 }
 
 describe('api', () => {
@@ -29,15 +40,14 @@ describe('api', () => {
     expect(data.slots).toEqual([])
     expect(data.timeZone).toBe('Europe/Moscow')
     expect(fetchMock).toHaveBeenCalledOnce()
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('/api/slots?date=2026-03-28&id=intro')
-    expect(init?.headers).toMatchObject({ 'Content-Type': 'application/json' })
+    const url = new URL(firstRequest(fetchMock).url)
+    expect(url.pathname).toBe('/api/slots')
+    expect(url.searchParams.get('date')).toBe('2026-03-28')
+    expect(url.searchParams.get('id')).toBe('intro')
   })
 
   it('createBooking отправляет POST с днём, моментом начала, типом и данными Гостя', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(jsonResponse({ booking: { id: 1 } }, 201))
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ booking: { id: 1 } }, 201))
     vi.stubGlobal('fetch', fetchMock)
 
     await createBooking({
@@ -49,10 +59,10 @@ describe('api', () => {
       comment: 'Позвоните за 10 минут',
     })
 
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('/api/bookings')
-    expect(init?.method).toBe('POST')
-    expect(JSON.parse(String(init?.body))).toEqual({
+    const request = firstRequest(fetchMock)
+    expect(new URL(request.url).pathname).toBe('/api/bookings')
+    expect(request.method).toBe('POST')
+    expect(JSON.parse(await request.text())).toEqual({
       date: '2026-03-28',
       start: '2026-03-28T06:00:00Z',
       meetingTypeId: 'intro',
@@ -69,15 +79,11 @@ describe('api', () => {
     const data = await fetchUpcoming()
 
     expect(data.bookings).toEqual([])
-    const [url] = fetchMock.mock.calls[0] as [string]
-    expect(url).toBe('/api/bookings/upcoming')
+    expect(new URL(firstRequest(fetchMock).url).pathname).toBe('/api/bookings/upcoming')
   })
 
   it('бросает ApiError с сообщением сервера', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(jsonResponse({ error: 'слот уже занят' }, 409)),
-    )
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ error: 'слот уже занят' }, 409)))
 
     const error: unknown = await createBooking({
       date: '2026-03-28',
@@ -98,6 +104,10 @@ describe('api', () => {
       vi.fn().mockResolvedValue({
         ok: false,
         status: 500,
+        headers: {
+          get: (name: string) => (name.toLowerCase() === 'content-type' ? 'text/plain' : null),
+        },
+        text: async () => 'внутренняя ошибка сервера',
         json: async () => {
           throw new Error('не JSON')
         },
@@ -118,8 +128,7 @@ describe('api', () => {
     const data = await fetchMeetingTypes()
 
     expect(data.meetingTypes).toEqual([])
-    const [url] = fetchMock.mock.calls[0] as [string]
-    expect(url).toBe('/api/meeting-types')
+    expect(new URL(firstRequest(fetchMock).url).pathname).toBe('/api/meeting-types')
   })
 
   it('createMeetingType отправляет POST с телом JSON', async () => {
@@ -135,10 +144,10 @@ describe('api', () => {
       durationMinutes: 30,
     })
 
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('/api/meeting-types')
-    expect(init?.method).toBe('POST')
-    expect(JSON.parse(String(init?.body))).toEqual({
+    const request = firstRequest(fetchMock)
+    expect(new URL(request.url).pathname).toBe('/api/meeting-types')
+    expect(request.method).toBe('POST')
+    expect(JSON.parse(await request.text())).toEqual({
       id: 'intro',
       title: 'Знакомство',
       description: 'Первый звонок',

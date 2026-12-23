@@ -43,6 +43,14 @@ jobs:
       - name: make check
         run: make check
 
+      # Генерируемые артефакты закоммичены (golden-файлы): CI перегенерирует их
+      # из контракта и падает, если закоммичленная версия устарела.
+      - name: Генерация артефактов контракта (повтор генерации)
+        run: make generate
+
+      - name: Артефакты контракта не устарели
+        run: git diff --exit-code -- contracts/tsp-output web/src/api/schema.d.ts
+
   vuln:
     name: Уязвимости Go (по расписанию)
     if: ${{ github.event_name == 'schedule' }}

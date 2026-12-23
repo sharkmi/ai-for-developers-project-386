@@ -2,10 +2,16 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import Owner from './Owner'
 
+// Мок-ответ совместим с openapi-fetch: он читает тело через response.text()
+// и смотрит content-type в response.headers (в jsdom полного Response нет).
 function mockFetch(body: unknown, status = 200) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: status >= 200 && status < 300,
     status,
+    headers: {
+      get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null),
+    },
+    text: async () => JSON.stringify(body),
     json: async () => body,
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -35,10 +41,12 @@ describe('Owner', () => {
 
     expect(await screen.findByText('Тип встречи создан')).toBeDefined()
     expect(fetchMock).toHaveBeenCalledOnce()
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('/api/meeting-types')
-    expect(init?.method).toBe('POST')
-    expect(JSON.parse(String(init?.body))).toEqual({
+    // openapi-fetch передаёт в fetch объект Request (абсолютный URL, метод и
+    // тело внутри), а не пару (url, init).
+    const request = fetchMock.mock.calls[0][0] as Request
+    expect(request.method).toBe('POST')
+    expect(new URL(request.url).pathname).toBe('/api/meeting-types')
+    expect(JSON.parse(await request.text())).toEqual({
       id: 'intro',
       title: 'Знакомство',
       description: 'Первый звонок',

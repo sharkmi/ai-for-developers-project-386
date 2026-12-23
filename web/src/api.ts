@@ -1,41 +1,20 @@
-export interface Slot {
-  // Моменты начала и конца слота — RFC3339 в UTC; Гость видит их
-  // в своём часовом поясе (конвертация на фронтенде, исследование #3).
-  start: string
-  end: string
-  status: 'available' | 'taken'
-}
+import createClient from 'openapi-fetch'
+import type { components, paths } from './api/schema'
 
-export interface Booking {
-  id: number
-  // Ссылка на Тип встречи, на который оформлена бронь.
-  meetingTypeId: string
-  guestName: string
-  guestEmail: string
-  // Комментарий Гостя (необязательный).
-  comment: string
-  // Момент начала брони — RFC3339 в UTC (ADR 0001).
-  start: string
-  createdAt: string
-}
+// Типы домена — из сгенерированного контракта (schema.d.ts), а не ручные
+// интерфейсы. Источник истины — contracts/main.tsp: schema.d.ts генерируется
+// из OpenAPI командой `npm run generate` в contracts/. Расхождение фронтенда
+// с контрактом ловится компилятором.
 
+export type MeetingType = components['schemas']['MeetingType']
+export type Slot = components['schemas']['Slot']
+export type Booking = components['schemas']['Booking']
+// UpcomingBooking — бронь из списка Владельца: дополнена Типом встречи
+// и статусом, вычисляемыми при чтении (OwnerBooking в контракте).
+export type UpcomingBooking = components['schemas']['OwnerBooking']
 // Статус брони (канонический термин глоссария): вычисляется при чтении,
 // на сервере не хранится (ADR 0005: отмены нет, истории нет).
-export type BookingStatus = 'upcoming' | 'completed'
-
-// UpcomingBooking — бронь из списка Владельца: дополнена Типом встречи
-// и статусом, вычисляемыми при чтении.
-export interface UpcomingBooking extends Booking {
-  meetingType: MeetingType
-  status: BookingStatus
-}
-
-export interface MeetingType {
-  id: string
-  title: string
-  description: string
-  durationMinutes: number
-}
+export type BookingStatus = components['schemas']['BookingStatus']
 
 export class ApiError extends Error {
   status: number
@@ -47,72 +26,70 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
-    ...init,
-  })
+// Клиент строится по типам контракта: пути, query-параметры и тела проверяются
+// компилятором. baseUrl — текущий origin (приложение и API однопроисходящие;
+// в dev vite проксирует /api на сервер). Обёртка fetch динамически берёт
+// globalThis.fetch, чтобы тесты подменяли его через vi.stubGlobal.
+const client = createClient<paths>({
+  baseUrl: window.location.origin,
+  // openapi-fetch передаёт готовый Request (метод/заголовки/тело внутри),
+  // а ссылку на globalThis.fetch берём в момент вызова — так тесты
+  // подменяют fetch через vi.stubGlobal.
+  fetch: (request: Request) => globalThis.fetch(request),
+})
 
-  if (!resp.ok) {
-    let message = `Ошибка запроса: ${resp.status}`
-    try {
-      const data = (await resp.json()) as { error?: string }
-      if (data.error) message = data.error
-    } catch {
-      // Тело ответа не JSON — используем сообщение по умолчанию.
-    }
-    throw new ApiError(message, resp.status)
+// Сообщение об ошибке: из тела ErrorResponse, иначе — сообщение по умолчанию
+// (например, когда тело ответа не JSON).
+function errorMessage(error: unknown, status: number): string {
+  if (error && typeof error === 'object' && 'error' in error) {
+    const message = (error as { error: unknown }).error
+    if (typeof message === 'string' && message) return message
   }
-
-  return (await resp.json()) as T
+  return `Ошибка запроса: ${status}`
 }
 
 // fetchSlots запрашивает сетку слотов дня Владельца для типа встречи
 // (длительность слота задаёт тип) и часовой пояс Владельца.
-export function fetchSlots(
+export async function fetchSlots(
   date: string,
   meetingTypeId: string,
-): Promise<{ slots: Slot[]; timeZone: string }> {
-  return request(
-    `/api/slots?date=${encodeURIComponent(date)}&id=${encodeURIComponent(meetingTypeId)}`,
-  )
+): Promise<components['schemas']['SlotsResponse']> {
+  const { data, error, response } = await client.GET('/api/slots', {
+    params: { query: { date, id: meetingTypeId } },
+  })
+  if (!response.ok) throw new ApiError(errorMessage(error, response.status), response.status)
+  return data as components['schemas']['SlotsResponse']
 }
 
 // createBooking бронирует слот: день Владельца, момент начала RFC3339,
 // тип встречи, обязательные имя и email Гостя, необязательный комментарий.
-export function createBooking(body: {
-  date: string
-  start: string
-  meetingTypeId: string
-  name: string
-  email: string
-  comment?: string
-}): Promise<{ booking: Booking }> {
-  return request('/api/bookings', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  })
+export async function createBooking(
+  body: components['schemas']['BookingRequest'],
+): Promise<components['schemas']['BookingResponse']> {
+  const { data, error, response } = await client.POST('/api/bookings', { body })
+  if (!response.ok) throw new ApiError(errorMessage(error, response.status), response.status)
+  return data as components['schemas']['BookingResponse']
 }
 
 // fetchUpcoming запрашивает список предстоящих броней Владельца: все типы
 // в одном списке, отсортированном по моменту начала; статус каждой брони
 // вычисляется сервером при чтении.
-export function fetchUpcoming(): Promise<{ bookings: UpcomingBooking[] }> {
-  return request('/api/bookings/upcoming')
+export async function fetchUpcoming(): Promise<components['schemas']['UpcomingBookingsResponse']> {
+  const { data, error, response } = await client.GET('/api/bookings/upcoming')
+  if (!response.ok) throw new ApiError(errorMessage(error, response.status), response.status)
+  return data as components['schemas']['UpcomingBookingsResponse']
 }
 
-export function fetchMeetingTypes(): Promise<{ meetingTypes: MeetingType[] }> {
-  return request('/api/meeting-types')
+export async function fetchMeetingTypes(): Promise<components['schemas']['MeetingTypeListResponse']> {
+  const { data, error, response } = await client.GET('/api/meeting-types')
+  if (!response.ok) throw new ApiError(errorMessage(error, response.status), response.status)
+  return data as components['schemas']['MeetingTypeListResponse']
 }
 
-export function createMeetingType(body: {
-  id: string
-  title: string
-  description: string
-  durationMinutes: number
-}): Promise<{ meetingType: MeetingType }> {
-  return request('/api/meeting-types', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  })
+export async function createMeetingType(
+  body: components['schemas']['MeetingTypeRequest'],
+): Promise<components['schemas']['MeetingTypeResponse']> {
+  const { data, error, response } = await client.POST('/api/meeting-types', { body })
+  if (!response.ok) throw new ApiError(errorMessage(error, response.status), response.status)
+  return data as components['schemas']['MeetingTypeResponse']
 }

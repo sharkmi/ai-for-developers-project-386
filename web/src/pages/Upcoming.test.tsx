@@ -43,6 +43,11 @@ function mockFetch(body: unknown, status = 200) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: status >= 200 && status < 300,
     status,
+    // openapi-fetch читает тело через response.text() и content-type из headers.
+    headers: {
+      get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null),
+    },
+    text: async () => JSON.stringify(body),
     json: async () => body,
   })
   vi.stubGlobal('fetch', fetchMock)
