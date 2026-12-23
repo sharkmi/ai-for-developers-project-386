@@ -31,8 +31,11 @@ RUN CGO_ENABLED=0 go build -o /server ./cmd/server
 # отдельный non-root пользователь, но это учебный проект, упрощаем.
 FROM alpine:3.25
 COPY --from=go-build /server /usr/local/bin/server
-# Каталог под базу SQLite: docker-compose монтирует сюда именованный volume
-RUN mkdir /data
+# Порт берётся из переменной окружения $PORT (её выставляют хостинги вроде
+# Render/Railway и автопроверку проекта); если $PORT не задан, сервер
+# слушает :8080. EXPOSE — только декларация, на реальный порт не влияет.
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/server"]
-CMD ["-addr", ":8080", "-db", "/data/bookings.db"]
+# База — в памяти: контейнер стартует без внешних зависимостей (ни отдельной
+# базы данных, ни смонтированного диска). Данные теряются при перезапуске.
+CMD ["-db", ":memory:"]

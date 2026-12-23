@@ -18,9 +18,21 @@ import (
 )
 
 func main() {
-	addr := flag.String("addr", ":8080", "адрес для прослушивания")
+	addr := flag.String("addr", "", "адрес для прослушивания; по умолчанию :$PORT, иначе :8080")
 	dbPath := flag.String("db", "bookings.db", `путь к базе SQLite; ":memory:" — база в памяти`)
 	flag.Parse()
+
+	// Адрес: явный флаг -addr приоритетнее всего; иначе порт из окружения
+	// (его выставляют хостинги вроде Render/Railway и автопроверка проекта);
+	// иначе локальный дефолт :8080.
+	listenAddr := *addr
+	if listenAddr == "" {
+		if port := os.Getenv("PORT"); port != "" {
+			listenAddr = ":" + port
+		} else {
+			listenAddr = ":8080"
+		}
+	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
@@ -43,13 +55,13 @@ func main() {
 	mux.Handle("/", web.NewStaticHandler(web.Dist()))
 
 	srv := &http.Server{
-		Addr:              *addr,
+		Addr:              listenAddr,
 		Handler:           logRequests(logger, mux),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	go func() {
-		logger.Info("сервер запущен", "addr", *addr, "db", *dbPath)
+		logger.Info("сервер запущен", "addr", listenAddr, "db", *dbPath)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("сервер завершился с ошибкой", "error", err)
 			os.Exit(1)
