@@ -1,4 +1,4 @@
-.PHONY: build test lint run web-install web-build web-dev docker-build docker-up docker-down contracts-install generate clean check fix vuln hooks
+.PHONY: build test lint run web-install web-build web-dev docker-build docker-up docker-down contracts-install generate test-e2e clean check fix vuln hooks
 
 ## Собрать фронтенд и бинарник сервера
 build: web-build
@@ -58,9 +58,17 @@ clean:
 
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
+## Браузерный e2e-тест (Playwright) основного сценария бронирования: поднимает
+## настоящий сервер (go run, база в памяти, порт 8081) и гоняет сценарий в
+## браузере без подмены ответов API. Браузер ставится идемпотентно.
+test-e2e:
+	cd web && npx playwright install chromium
+	cd web && npm run test:e2e
+
 ## Все проверки (то же, что запускает CI): линтеры, типы, тесты, секреты, орфография, уязвимости
 check:
 	mise run check
+	@$(MAKE) --no-print-directory test-e2e
 	@$(MAKE) --no-print-directory vuln
 
 ## Безопасные автофиксы: форматирование и правки линтеров

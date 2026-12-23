@@ -13,5 +13,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
+    // Юнит-тесты — *.test.ts(x) рядом с кодом в src/. Каталог e2e/ (браузерные
+    // Playwright-тесты, *.spec.ts) vitest не трогает — их гоняет `make test-e2e`.
+    include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
   },
 })

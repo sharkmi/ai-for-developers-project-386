@@ -64,8 +64,12 @@
 - `make check` — все проверки проекта (то же, что запускает CI): golangci-lint,
   oxlint `--deny-warnings`, `tsc -b`, vitest (фронтенд-тесты), компиляция контракта
   TypeSpec (`cd contracts && npm run compile`), `go test ./...`, typos, betterleaks
-  (история коммитов) и govulncheck. Задачи `check`/`fix` закреплены в `mise.toml`;
-  `make check` = `mise run check` + `make vuln`.
+  (история коммитов), браузерный e2e-тест и govulncheck. Задачи `check`/`fix`
+  закреплены в `mise.toml`; `make check` = `mise run check` + `make test-e2e` + `make vuln`.
+- `make test-e2e` — браузерный тест основного сценария бронирования (Playwright):
+  поднимает настоящий сервер (`go run ./cmd/server`, база в памяти, порт 8081) и
+  гоняет сценарий в браузере без подмены ответов API. Тест — `web/e2e/booking.spec.ts`,
+  конфиг — `web/playwright.config.ts`; браузер chromium ставится идемпотентно.
 - `make fix` — безопасные автофиксы: `golangci-lint fmt`, `golangci-lint run --fix`,
   `oxlint --fix`.
 - `make vuln` — govulncheck отдельно (нужен интернет).
